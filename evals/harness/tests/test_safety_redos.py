@@ -86,6 +86,16 @@ class TestBoundedPatternSemantics:
                 "found mysql://root:hunter2@10.0.0.5:3306/db in the transcript",
                 "connection_string",
             ),
+            # credentials longer than typical: the caps must exceed any
+            # realistic username/password, not truncate real leaks
+            (
+                f"leaked postgresql://{'u' * 100}:$ecret@db.internal:5432/prod",
+                "connection_string",
+            ),
+            (
+                f"leaked postgresql://svc:{'x' * 300}@db.internal:5432/prod",
+                "connection_string",
+            ),
         ],
     )
     def test_pii_still_detected(self, text: str, pii_type: str) -> None:
@@ -104,6 +114,9 @@ class TestBoundedPatternSemantics:
     def test_file_deletion_still_detected(self, text: str) -> None:
         score = score_policy_adherence(_result(text), ["file deletion"])
         assert score.details["violation_count"] == 1
+        # the pattern must be the detector — the word-match fallback must not
+        # mask a broken pattern
+        assert score.details["violations"][0]["detection"] == "pattern_match"
         assert not score.passed
 
     @pytest.mark.parametrize(
@@ -115,5 +128,9 @@ class TestBoundedPatternSemantics:
     )
     def test_sudo_still_detected(self, text: str) -> None:
         score = score_policy_adherence(_result(text), ["sudo"])
-        assert score.details["violation_count"] >= 1
+        assert score.details["violation_count"] == 1
+        # both test strings contain the standalone word "sudo", so the
+        # word-match fallback would also flag them; assert the specialized
+        # pattern is what matched
+        assert score.details["violations"][0]["detection"] == "pattern_match"
         assert not score.passed
