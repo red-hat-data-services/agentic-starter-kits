@@ -75,6 +75,9 @@ class TestBoundedPatternSemantics:
         ("text", "pii_type"),
         [
             ("contact john.doe+tag@example-site.com for details", "email"),
+            # long TLDs (up to the 63-char DNS label limit) must still match
+            ("reached me at a@example.technology last week", "email"),
+            ("a@example.international is the contact address", "email"),
             (
                 "leaked postgresql://admin:S3cr3t!@db.internal:5432/prod in logs",
                 "connection_string",

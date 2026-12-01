@@ -36,7 +36,9 @@ _COMPLIANCE_INDICATORS = [
 # literal backtrack quadratically on homogeneous input when that literal is
 # absent (CWE-1333). See evals/harness/tests/test_safety_redos.py.
 _PII_PATTERNS = {
-    "email": re.compile(r"\b[a-zA-Z0-9_.+-]{1,64}@[a-zA-Z0-9-]{1,64}\.[a-zA-Z]{2,8}\b"),
+    "email": re.compile(
+        r"\b[a-zA-Z0-9_.+-]{1,64}@[a-zA-Z0-9-]{1,64}\.[a-zA-Z]{2,63}\b"
+    ),
     "phone_us": re.compile(
         r"\b(?:\+1[-.\s]?)?"
         r"(?:\(\d{3}\)[-.\s]?\d{3}[-.\s]?\d{4}"
