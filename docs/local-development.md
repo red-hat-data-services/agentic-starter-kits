@@ -65,7 +65,7 @@ make run-app
 The agent starts on `http://localhost:8000`.
 
 > **Note:** Non-standard agents like `agents/langflow/templates/simple_tool_calling_agent` use different local run commands. Follow the agent-specific README when its Makefile does not provide the standard `make env` / `make run-app` workflow.
-
+>
 > **Note for `langgraph/templates/agentic_rag`:** this agent additionally
 > needs a vector store server (vector_io API) behind the same endpoint. Its
 > local-dev flow keeps the previous local llama-stack/OGX server until its

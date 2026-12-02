@@ -104,8 +104,6 @@ make ollama
 
 ### Run the interactive web application
 
-### Run the interactive web application
-
 > **Keep this terminal open** – the app needs to keep running.
 > You should see output indicating the app started on `http://localhost:8000`.
 
