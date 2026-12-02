@@ -8,7 +8,7 @@
 # - UBI 10 minimal base (RHEL-compatible, supported)
 # - Claude Code installed via native installer (version-pinned)
 # - Non-root user compatible with restricted-v2 SCC
-# - Configurable API endpoint (Anthropic, vLLM, OGX)
+# - Configurable API endpoint (Anthropic, vLLM, MaaS gateway)
 # - Skills injectable at runtime via ConfigMap/PVC mount
 # - MCP configuration injectable at runtime via environment variables:
 #     MCP_CONFIG_FILE - path to mounted JSON config file

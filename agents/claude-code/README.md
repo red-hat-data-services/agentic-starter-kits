@@ -1,6 +1,6 @@
 # Claude Code on OpenShift
 
-A guide to deploying Claude Code as a containerized agent on Red Hat OpenShift. Supports four backend configurations: Anthropic API, Google Vertex AI, vLLM direct, and vLLM via OGX gateway. Claude Code talks to its model over the Anthropic Messages API — see [LLM API Surfaces](../../docs/llm-api-surfaces.md) for how that compares to the OpenAI Chat Completions and Responses APIs.
+A guide to deploying Claude Code as a containerized agent on Red Hat OpenShift. Supports four backend configurations: Anthropic API, Google Vertex AI, vLLM direct, and vLLM via the MaaS gateway. Claude Code talks to its model over the Anthropic Messages API — see [LLM API Surfaces](../../docs/llm-api-surfaces.md) for how that compares to the OpenAI Chat Completions and Responses APIs.
 
 ## Table of Contents
 
@@ -12,7 +12,7 @@ A guide to deploying Claude Code as a containerized agent on Red Hat OpenShift. 
   - [Option A: Anthropic API](#option-a-anthropic-api)
   - [Option B: Vertex AI](#option-b-vertex-ai)
   - [Option C: vLLM Direct](#option-c-vllm-direct)
-  - [Option D: vLLM via OGX Gateway](#option-d-vllm-via-ogx-gateway)
+  - [Option D: vLLM via MaaS Gateway](#option-d-vllm-via-maas-gateway)
 - [Using Claude Code](#using-claude-code)
 - [Configuration](#configuration)
 - [MLflow Tracing (Optional)](#mlflow-tracing-optional)
@@ -33,7 +33,7 @@ A guide to deploying Claude Code as a containerized agent on Red Hat OpenShift. 
 
 - `podman` installed locally (on macOS, also run `podman machine init` and `podman machine start`)
 - `oc` CLI installed and logged into your OpenShift cluster
-- An Anthropic API key, a GCP service account key for Vertex AI, or a vLLM/OGX endpoint (no Anthropic credentials needed for self-hosted models)
+- An Anthropic API key, a GCP service account key for Vertex AI, or a vLLM/MaaS gateway endpoint (no Anthropic credentials needed for self-hosted models)
 
 All shell commands in this guide assume you are in the `deployment/` subdirectory, where the Containerfile and deployment manifests live:
 
@@ -73,7 +73,7 @@ Follow **one** option below, then continue to [Using Claude Code](#using-claude-
 | [A](#option-a-anthropic-api) | Anthropic API | `deployment.yaml` | `claude-code` |
 | [B](#option-b-vertex-ai) | Google Vertex AI | `deployment-vertex.yaml` | `claude-code-vertex` |
 | [C](#option-c-vllm-direct) | vLLM Direct | `deployment-vllm.yaml` | `claude-code-vllm` |
-| [D](#option-d-vllm-via-ogx-gateway) | vLLM via OGX | `deployment-ogx-vllm.yaml` | `claude-code-ogx-vllm` |
+| [D](#option-d-vllm-via-maas-gateway) | vLLM via MaaS gateway | `deployment-maas-vllm.yaml` | `claude-code-maas-vllm` |
 
 ---
 
@@ -213,7 +213,7 @@ Claude Code pod  ──HTTP──>  vLLM server (/v1/messages)
 
 - A vLLM server with `/v1/messages` endpoint support. If you need to deploy one, see [vllm/README.md](vllm/README.md).
 - **Context window**: minimum 32K tokens (Claude Code's system prompt is ~23K). For realistic coding work, **128K+ is strongly recommended** since CLAUDE.md, skills, file listings, and conversation easily push past 100K tokens.
-- Network connectivity from your OpenShift cluster to the vLLM server. See [Network Connectivity](#network-connectivity-vllmogx) in Troubleshooting if the server is outside the cluster.
+- Network connectivity from your OpenShift cluster to the vLLM server. See [Network Connectivity](#network-connectivity-vllmmaas-gateway) in Troubleshooting if the server is outside the cluster.
 
 **Model quality note:** Claude Code is designed for Anthropic's Claude models. Open source models may produce lower quality results, particularly for complex multi-step tasks. Including language runtimes in the container (see [Extending the Container Image](#extending-the-container-image)) helps because the agent can run tests and catch its own mistakes.
 
@@ -281,50 +281,52 @@ oc exec deployment/claude-code-vllm -- bash -c '
 
 ---
 
-### Option D: vLLM via OGX Gateway
+### Option D: vLLM via MaaS Gateway
 
-Uses OGX (from RHOAI) as an API gateway between Claude Code and vLLM.
+Uses the RHOAI MaaS gateway (`maas-default-gateway`, the sole public inference entrypoint on RHOAI 3.6+) between Claude Code and the llm-d/vLLM model servers. The gateway routes the Anthropic Messages API natively — no translation layer is involved.
 
 ```text
-Claude Code pod  ──HTTP──>  OGX (API Gateway)  ──HTTP──>  vLLM server
+Claude Code pod  ──HTTPS──>  MaaS gateway  ──▶  llm-d / vLLM server
+                              (/v1/messages served natively end-to-end)
 ```
 
 #### Prerequisites
 
-- OGX deployed and serving `GET /v1/health`, `GET /v1/models`, and `POST /v1/messages`. See [`ogx/README.md`](ogx/README.md) for one standalone deployment pattern, or reuse an existing OGX endpoint in your cluster.
-- A vLLM server accessible from OGX.
+- A RHOAI 3.6+ cluster with the MaaS gateway deployed and serving `GET /v1/models` and `POST /v1/messages`. See [`maas/README.md`](maas/README.md) for gateway setup, API key creation, and verification steps.
+- A MaaS API key (`sk-oai-...`).
 - **Context window**: minimum 32K tokens. **128K+ strongly recommended** for realistic coding work.
 
 **Model quality note:** Claude Code is designed for Anthropic's Claude models. Open source models may produce lower quality results, particularly for complex multi-step tasks. Including language runtimes in the container (see [Extending the Container Image](#extending-the-container-image)) helps because the agent can run tests and catch its own mistakes.
 
 #### Edit the deployment manifest
 
-Edit `deployment-ogx-vllm.yaml`. Search for placeholder values and replace them:
+Edit `deployment-maas-vllm.yaml`. Search for placeholder values and replace them:
 
-- `ANTHROPIC_BASE_URL`: Your OGX route URL (replace `YOUR_OGX_URL`)
+- `ANTHROPIC_BASE_URL`: The MaaS gateway URL (replace `YOUR-CLUSTER-DOMAIN`), for example `https://maas-default-gateway-openshift-ingress.apps.cluster.example.com/v1`
+- `ANTHROPIC_AUTH_TOKEN`: Your MaaS API key (replace `sk-oai-YOUR-MAAS-API-KEY`)
 
-Replace model IDs in the **ConfigMap** and the **Deployment** env vars. OGX uses the `vllm/` prefix to route requests to the vLLM backend, so all model IDs must use the exact `vllm/<model-id>` value returned by `GET /v1/models`. If OGX serves only one model, use the same value everywhere. If it serves multiple models, you can assign different models to each role.
+Replace model IDs in the **ConfigMap** and the **Deployment** env vars. The MaaS gateway uses canonical `publishers/<publisher>/models/<model>` IDs, so all model IDs must use the exact value returned by `GET /v1/models`, for example `publishers/redhat-ods-applications/models/qwen/Qwen2.5-0.5B-Instruct`. If the gateway serves only one model, use the same value everywhere. If it serves multiple models, you can assign different models to each role.
 
 | Variable | Purpose | Example (single model) |
 |----------|---------|----------------------|
-| ConfigMap `"model"` | Default model in `settings.json` | `vllm/gpt-oss-120b` |
-| `CLAUDE_MODEL` | Main conversation model (overrides ConfigMap) | `vllm/gpt-oss-120b` |
-| `ANTHROPIC_CUSTOM_MODEL_OPTION` | Adds model to the interactive mode picker menu | `vllm/gpt-oss-120b` |
-| `ANTHROPIC_DEFAULT_HAIKU_MODEL` | What the `haiku` alias resolves to (used for background tasks like summarization) | `vllm/gpt-oss-120b` |
-| `ANTHROPIC_DEFAULT_SONNET_MODEL` | What the `sonnet` alias resolves to (selectable via `/model sonnet`) | `vllm/gpt-oss-120b` |
-| `ANTHROPIC_DEFAULT_OPUS_MODEL` | What the `opus` alias resolves to (selectable via `/model opus`, used for plan mode) | `vllm/gpt-oss-120b` |
-| `MAX_THINKING_TOKENS` | Disables extended thinking (`"0"`). **Required in translation mode** — OGX's `remote::openai` provider rejects thinking requests with HTTP 400. Only change it with a passthrough provider and a backend that support thinking | `"0"` |
+| ConfigMap `"model"` | Default model in `settings.json` | `publishers/redhat-ods-applications/models/qwen/Qwen2.5-0.5B-Instruct` |
+| `CLAUDE_MODEL` | Main conversation model (overrides ConfigMap) | same as above |
+| `ANTHROPIC_CUSTOM_MODEL_OPTION` | Adds model to the interactive mode picker menu | same as above |
+| `ANTHROPIC_DEFAULT_HAIKU_MODEL` | What the `haiku` alias resolves to (used for background tasks like summarization) | same as above |
+| `ANTHROPIC_DEFAULT_SONNET_MODEL` | What the `sonnet` alias resolves to (selectable via `/model sonnet`) | same as above |
+| `ANTHROPIC_DEFAULT_OPUS_MODEL` | What the `opus` alias resolves to (selectable via `/model opus`, used for plan mode) | same as above |
+| `MAX_THINKING_TOKENS` | Disables extended thinking (`"0"`). The gateway passes requests through natively, so only change it if your backing model supports thinking | `"0"` |
 
-The three alias overrides are required. Without them, Claude Code tries to resolve haiku, sonnet, and opus to Anthropic model names, causing 404 errors. The manifest sets `MAX_THINKING_TOKENS="0"` by default; see [ogx/README.md](ogx/README.md#translation-limitations) for when thinking can be re-enabled.
+The three alias overrides are required. Without them, Claude Code tries to resolve haiku, sonnet, and opus to Anthropic model names, causing 404 errors.
 
 #### Deploy
 
 ```bash
-oc apply -f deployment-ogx-vllm.yaml
+oc apply -f deployment-maas-vllm.yaml
 oc start-build claude-code --from-dir=. --follow
-oc rollout status deployment/claude-code-ogx-vllm
+oc rollout status deployment/claude-code-maas-vllm
 
-oc exec deployment/claude-code-ogx-vllm -- bash -c '
+oc exec deployment/claude-code-maas-vllm -- bash -c '
   ~/.claude/claude-run -p "What is 2+2?"
 '
 ```
@@ -582,7 +584,7 @@ Avoid hardcoding credentials in ConfigMap JSON.
 
 The base image includes `git`, `curl`, `jq`, `bash`, and `python3`. Command-based MCP servers requiring `npx` or other runtimes need a custom image (see [Extending the Container Image](#extending-the-container-image)).
 
-**Option 1: Mounted config file.** The manifests mount a ConfigMap to `/etc/mcp/config.json`. Update the ConfigMap (name varies by deployment: `claude-mcp-config`, `claude-vertex-mcp-config`, `claude-vllm-mcp-config`, or `claude-ogx-vllm-mcp-config`):
+**Option 1: Mounted config file.** The manifests mount a ConfigMap to `/etc/mcp/config.json`. Update the ConfigMap (name varies by deployment: `claude-mcp-config`, `claude-vertex-mcp-config`, `claude-vllm-mcp-config`, or `claude-maas-vllm-mcp-config`):
 
 ```bash
 oc patch configmap claude-mcp-config -p '{
@@ -628,7 +630,7 @@ Claude Code automatically reads CLAUDE.md from the working directory and applies
 
 ### Overriding settings.json
 
-All manifests include a settings ConfigMap staged at a read-only path (`/etc/claude-config/settings.json`). On first start, the entrypoint copies it to `${CLAUDE_CONFIG_DIR}/settings.json` on the writable PVC. On subsequent restarts, the existing file is preserved so that runtime changes (e.g., hooks added by `mlflow autolog`) survive. To force a settings reset, delete the file from the PVC before restarting. The ConfigMap name varies by deployment (`claude-settings`, `claude-vertex-settings`, `claude-vllm-settings`, or `claude-ogx-vllm-settings`):
+All manifests include a settings ConfigMap staged at a read-only path (`/etc/claude-config/settings.json`). On first start, the entrypoint copies it to `${CLAUDE_CONFIG_DIR}/settings.json` on the writable PVC. On subsequent restarts, the existing file is preserved so that runtime changes (e.g., hooks added by `mlflow autolog`) survive. To force a settings reset, delete the file from the PVC before restarting. The ConfigMap name varies by deployment (`claude-settings`, `claude-vertex-settings`, `claude-vllm-settings`, or `claude-maas-vllm-settings`):
 
 ```bash
 oc patch configmap claude-settings -p '{
@@ -712,7 +714,7 @@ The container image includes MLflow 3.12 with the `kubernetes-namespaced` auth p
 
 ### 1. Configure MLflow env vars
 
-All four deployment files (`deployment.yaml`, `deployment-vllm.yaml`, `deployment-vertex.yaml`, `deployment-ogx-vllm.yaml`) include commented-out MLflow env vars — uncomment and configure them. The key settings are:
+All four deployment files (`deployment.yaml`, `deployment-vllm.yaml`, `deployment-vertex.yaml`, `deployment-maas-vllm.yaml`) include commented-out MLflow env vars — uncomment and configure them. The key settings are:
 
 - `MLFLOW_TRACKING_URI` — the MLflow server URL (internal service or external route)
 - `MLFLOW_TRACKING_AUTH=kubernetes-namespaced` — authenticates using the pod's service account and auto-detects the workspace from the namespace (no `MLFLOW_WORKSPACE` needed)
@@ -818,9 +820,9 @@ Container isolation solutions are actively exploring ways to provide this kind o
 
 ## Troubleshooting
 
-### Network Connectivity (vLLM/OGX)
+### Network Connectivity (vLLM/MaaS gateway)
 
-If the vLLM or OGX server is outside the cluster (e.g., on EC2 or another cloud), verify the pod can reach it:
+If the vLLM server is outside the cluster (e.g., on EC2 or another cloud), verify the pod can reach it:
 
 ```bash
 # Find the cluster's egress IP
@@ -843,13 +845,9 @@ API Error: 400 {"type":"error","error":{"type":"BadRequestError",
 
 This means the model's context window is too small to fit Claude Code's system prompt plus the requested output tokens. See [Context window configuration](#context-window-configuration) in Option C for how to configure the context window, autocompaction, and output budget.
 
-### OGX 404 Logs
+### Gateway 404 Logs
 
-When monitoring OGX logs, some 404 responses are normal:
-
-```bash
-oc logs deployment/ogx --tail=50
-```
+When monitoring the inference path behind the MaaS gateway (the backing llm-d/vLLM pods), some 404 responses are normal:
 
 ```text
 HEAD / 404        # Claude Code HTTP client probing
@@ -858,20 +856,16 @@ POST /v1/messages 200  # Successful request
 ```
 
 The 404s are caused by Claude Code's HTTP client probing behavior and do not indicate errors. The key indicator of
-success is a `200` on `POST /v1/messages`. What the surrounding logs show depends on the OGX provider mode
-(see [ogx/README.md](ogx/README.md#providers)):
+success is a `200` on `POST /v1/messages`. The MaaS gateway passes `/v1/messages` through to the backing vLLM server
+natively — there is no translation mode, so a 200 is always accompanied by `POST /v1/messages` traffic on the backend.
 
-- **Translation mode** (`remote::openai`, the default in these manifests): no passthrough log line appears — OGX
-  translates the request internally. The 200 is accompanied by backend `POST /v1/chat/completions` traffic toward
-  the vLLM service.
-- **Passthrough mode** (`remote::vllm`): the 200 is accompanied by the
-  `Using native /v1/messages passthrough` log line and backend `POST /v1/messages` traffic.
-
-A 200 without the passthrough log line is **not** a failure — it usually means OGX is translating.
+> **Migrating from the OGX gateway:** the former gateway's translation mode (`remote::openai`) produced 200s with
+> backend `POST /v1/chat/completions` traffic instead. That mode no longer exists in RHOAI 3.6 — passthrough is the
+> only mode. See [`maas/README.md`](maas/README.md#migrating-from-the-ogx-gateway).
 
 ### Testing Endpoints Directly
 
-To verify the vLLM or OGX server supports the Anthropic Messages API:
+To verify the vLLM server or MaaS gateway supports the Anthropic Messages API:
 
 **vLLM:**
 
@@ -913,18 +907,19 @@ curl -s -X POST "https://YOUR_VLLM_ENDPOINT/v1/messages" \
   }'
 ```
 
-**OGX:** Use the same commands with your OGX route URL and the `vllm/` model prefix reported by `GET /v1/models`:
+**MaaS gateway:** Use the same commands with your gateway URL (from `oc get route maas-default-gateway -n openshift-ingress`), the canonical `publishers/...` model ID reported by `GET /v1/models`, and your MaaS API key:
 
 ```bash
-OGX_URL=<your-ogx-route-host>
-curl -s "https://$OGX_URL/v1/health"
-curl -s "https://$OGX_URL/v1/models"
+GATEWAY_URL=maas-default-gateway-openshift-ingress.apps.YOUR-CLUSTER-DOMAIN
+curl -s "https://$GATEWAY_URL/v1/models" \
+  -H "Authorization: Bearer sk-oai-YOUR-MAAS-API-KEY"
 
-curl -s -X POST "https://$OGX_URL/v1/messages" \
+curl -s -X POST "https://$GATEWAY_URL/v1/messages" \
+  -H "Authorization: Bearer sk-oai-YOUR-MAAS-API-KEY" \
   -H "Content-Type: application/json" \
   -H "anthropic-version: 2023-06-01" \
   -d '{
-    "model": "vllm/YOUR_MODEL_ID",
+    "model": "publishers/YOUR-PUBLISHER/models/YOUR-MODEL-ID",
     "max_tokens": 100,
     "messages": [{"role": "user", "content": "What is 2+2? Reply with just the number."}]
   }'
@@ -932,7 +927,7 @@ curl -s -X POST "https://$OGX_URL/v1/messages" \
 
 ### Model Aliasing
 
-vLLM supports model aliasing via `--served-model-name`, letting you serve a model under a custom name without OGX:
+vLLM supports model aliasing via `--served-model-name`, letting you serve a model under a custom name without the gateway:
 
 ```yaml
 command:
@@ -957,7 +952,7 @@ oc set env deployment/claude-code CLAUDE_MODEL=my-custom-model-name
 
 When launching interactive mode, Claude Code's setup wizard includes an API key confirmation page. The behavior depends on which authentication env var you use:
 
-- **`ANTHROPIC_AUTH_TOKEN`**: The key confirmation page is skipped entirely. This is what the vLLM and OGX manifests use. Set it to `"fake"` if your backend requires no authentication, or to a real token if it does.
+- **`ANTHROPIC_AUTH_TOKEN`**: The key confirmation page is skipped entirely. This is what the vLLM and MaaS gateway manifests use. Set it to your MaaS API key (`sk-oai-...`) for the gateway, to `"fake"` if your vLLM backend requires no authentication, or to a real token if it does.
 - **`ANTHROPIC_API_KEY`**: The wizard prompts you to accept or reject the key. Use this for the Anthropic API (Option A) or any backend that requires an Anthropic-style API key. You must accept the key when prompted; see below for what happens if you reject it.
 
 **If you reject an API key**, Claude Code stores the rejection in `/workspace/.claude/.claude.json` on the PVC and redirects you to browser-based authentication. Restarting the pod does not help because the rejection is persisted on the PVC. To recover, either fix the config file or delete the PVC and redeploy:
@@ -1025,14 +1020,14 @@ oc delete pvc claude-vllm-workspace
 oc delete project my-claude-project
 ```
 
-**Option D (OGX + vLLM):**
+**Option D (MaaS gateway + vLLM):**
 
 ```bash
-oc delete deployment claude-code-ogx-vllm
+oc delete deployment claude-code-maas-vllm
 oc delete buildconfig claude-code
 oc delete imagestream claude-code
-oc delete configmap claude-ogx-vllm-settings claude-ogx-vllm-mcp-config claude-ogx-vllm-skills
-oc delete pvc claude-ogx-vllm-workspace
+oc delete configmap claude-maas-vllm-settings claude-maas-vllm-mcp-config claude-maas-vllm-skills
+oc delete pvc claude-maas-vllm-workspace
 oc delete project my-claude-project
 ```
 

@@ -8,7 +8,7 @@ This follows the [Bring Your Own Container](https://github.com/NVIDIA/OpenShell/
 
 - [Podman](https://podman.io/) or Docker installed
 - [OpenShell CLI](https://github.com/NVIDIA/OpenShell) installed and connected to a gateway
-- An OGX-compatible inference endpoint reachable from the sandbox (vLLM, Ollama, or remote API)
+- An OpenAI-compatible inference endpoint reachable from the sandbox (Ollama, RHOAI MaaS gateway, or remote API)
 
 ## Build
 

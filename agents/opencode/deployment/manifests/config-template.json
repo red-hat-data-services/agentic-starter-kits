@@ -14,9 +14,9 @@
         }
       }
     },
-    "ogx": {
+    "maas": {
       "npm": "@ai-sdk/openai-compatible",
-      "name": "OGX",
+      "name": "MaaS",
       "options": {
         "baseURL": "${BASE_URL}",
         "apiKey": "${API_KEY}"
@@ -30,5 +30,5 @@
   },
   "model": "${MODEL_NAME}",
   "small_model": "${SMALL_MODEL_NAME}",
-  "enabled_providers": ["vllm", "ogx"]
+  "enabled_providers": ["vllm", "maas"]
 }

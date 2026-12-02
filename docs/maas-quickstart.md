@@ -1,0 +1,109 @@
+# Using Agentic Starter Kits with the RHOAI MaaS Gateway
+
+Connect agentic-starter-kits agents to models served on a RHOAI 3.6 cluster
+through the MaaS gateway (Praxis) — the sole public entrypoint for inference
+APIs in RHOAI 3.6.
+
+> **Migrating from OGX:** this guide replaces the former OGX showroom
+> quickstart. RHOAI 3.6 removed OGX's public endpoints (OGX is now an
+> internal-only backend); the flow below uses the MaaS gateway's API keys
+> instead of Keycloak tokens, and the gateway's `/v1` endpoints instead of the
+> OGX server. If you previously used
+> `BASE_URL=https://<ogx-route>/v1` with a Keycloak JWT, switch to the
+> coordinates in step 1 — everything else in the kits' workflow is unchanged.
+
+## Prerequisites
+
+- RHOAI 3.6+ cluster with the AI Gateway / MaaS component enabled and at least
+  one model deployed (see [llm-d-deployment.md](llm-d-deployment.md); for
+  full MaaS enablement — RHCL, Kuadrant, PostgreSQL — see the
+  [MaaS guide](https://rh-aiservices-bu.github.io/rhoai-maas-guide/))
+- `oc` CLI logged in to the cluster
+- [uv](https://docs.astral.sh/uv/) installed
+- This repo cloned locally
+
+## 1. Get MaaS Gateway Coordinates
+
+Find the gateway host and create an API key:
+
+```bash
+GATEWAY_HOST=$(oc get route maas-default-gateway -n openshift-ingress \
+  -o jsonpath='{.spec.host}')
+
+API_KEY=$(curl -sk -X POST \
+  -H "Authorization: Bearer $(oc whoami -t)" \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"starter-kits","expiresIn":"24h","subscription":"<SUBSCRIPTION>"}' \
+  "https://${GATEWAY_HOST}/maas-api/v1/api-keys" | jq -r .key)
+```
+
+`<SUBSCRIPTION>` names a `MaaSSubscription` that caps the key's token budget —
+ask your cluster operator which to use.
+
+> **Note:** If your cluster uses self-signed certificates, you may need to add `-k` to the curl commands. Avoid `-k` in production -- configure curl to trust your cluster's CA instead.
+
+Verify connectivity by listing available models:
+
+```bash
+curl -s "https://${GATEWAY_HOST}/v1/models" \
+  -H "Authorization: Bearer $API_KEY" | jq '.data[].id'
+```
+
+You should see at least one inference model in canonical publisher form
+(e.g. `publishers/redhat-ods-applications/models/qwen/Qwen2.5-0.5B-Instruct`).
+Note the model ID -- you'll need it below.
+
+## 2. ReAct Agent (Smoke Test)
+
+A simple ReAct agent with a dummy tool. Use this to confirm your gateway
+connection works.
+
+### 2.1 Set Up
+
+```bash
+cd agents/langgraph/templates/react_agent
+make init
+make env
+```
+
+### 2.2 Configure
+
+Edit `.env` with your gateway details:
+
+```ini
+API_KEY=<paste $API_KEY value here>
+BASE_URL=https://<your GATEWAY_HOST>/v1
+MODEL_ID=publishers/redhat-ods-applications/models/qwen/Qwen2.5-0.5B-Instruct
+```
+
+> **Note:** Replace the model ID with whatever inference model your cluster serves. Run the `/v1/models` query from step 1 to check.
+
+### 2.3 Run
+
+```bash
+make run-cli
+```
+
+This starts an interactive chat. Type a question and confirm you get a response from the model. Type `quit` to exit.
+
+To run as a FastAPI server instead:
+
+```bash
+make run-app
+```
+
+This starts on `http://localhost:8000` with `POST /chat/completions` and `GET /health`.
+
+## 3. Agentic RAG
+
+The agentic-rag kit additionally needs an embeddings model and a vector store
+server behind the same endpoint. The MaaS gateway does not currently serve
+the vector_io API this kit uses; its migration is tracked separately. Until
+it lands, run this kit against a server that provides both inference and
+vector_io (see its README), or use its local llama-stack-based flow.
+
+## API Key Expiry
+
+MaaS API keys expire after the `expiresIn` you chose at creation (24h in the
+example above). To refresh, re-run the key-creation command from step 1 and
+update the `API_KEY` value in your `.env` file.

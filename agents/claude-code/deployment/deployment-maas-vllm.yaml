@@ -1,11 +1,11 @@
-# Claude Code Deployment for OpenShift - OGX Gateway to vLLM
+# Claude Code Deployment for OpenShift - MaaS Gateway to vLLM
 #
-# This deployment connects Claude Code to a vLLM server through OGX (from RHOAI).
-# OGX provides the Anthropic Messages API (/v1/messages) via Chat Completions
-# translation (the standalone gateway default) or native passthrough to vLLM.
+# This deployment connects Claude Code to models served through the RHOAI MaaS
+# gateway (Praxis). The gateway routes the Anthropic Messages API (/v1/messages)
+# natively to the llm-d/vLLM backends - no translation layer is involved.
 #
 # Architecture:
-#   Claude Code → OGX (API Gateway) → vLLM (Model Server)
+#   Claude Code → MaaS gateway (maas-default-gateway) → llm-d/vLLM (Model Server)
 #
 # Directory Structure:
 #   /workspace/                - PVC mount (persistent)
@@ -14,16 +14,19 @@
 #   /workspace/projects/.claude/ - Local auto-memory (separate from global config)
 #
 # Prerequisites:
-# 1. OGX deployed and exposing /v1/health, /v1/models, and /v1/messages
-# 2. vLLM server accessible from OGX (context window >= 32K tokens)
-# 3. The vLLM model must have a context window >= 32K tokens
+# 1. A RHOAI 3.6+ cluster with the MaaS gateway deployed
+# 2. A MaaS API key (sk-oai-...) - see ../maas/README.md for how to create one
+# 3. The model must have a context window >= 32K tokens
 #    (Claude Code's system prompt is ~23K tokens)
 #
 # Before applying this manifest:
-# 1. Deploy or identify an existing OGX endpoint
-# 2. Update the ANTHROPIC_BASE_URL to point to your OGX route
-# 3. Update the model ID in the claude-ogx-vllm-settings ConfigMap
-#    (use the exact "vllm/<model-id>" value returned by /v1/models)
+# 1. Get the gateway host: oc get route maas-default-gateway -n openshift-ingress
+#    -o jsonpath='{.spec.host}'
+# 2. Update the ANTHROPIC_BASE_URL to point to the gateway (replace
+#    YOUR-CLUSTER-DOMAIN)
+# 3. Update the model IDs in the claude-maas-vllm-settings ConfigMap and the
+#    Deployment env vars (use the exact canonical
+#    "publishers/<publisher>/models/<model>" value returned by /v1/models)
 
 ---
 # ImageStream to hold the built image
@@ -32,7 +35,7 @@ kind: ImageStream
 metadata:
   name: claude-code
   labels:
-    app: claude-code-ogx-vllm
+    app: claude-code-maas-vllm
 spec:
   lookupPolicy:
     local: true
@@ -44,7 +47,7 @@ kind: BuildConfig
 metadata:
   name: claude-code
   labels:
-    app: claude-code-ogx-vllm
+    app: claude-code-maas-vllm
 spec:
   source:
     type: Binary
@@ -60,17 +63,19 @@ spec:
 
 ---
 # ConfigMap for Claude Code settings (sets default model)
-# IMPORTANT: Use "vllm/<model-id>" format for OGX routing
+# IMPORTANT: Use the canonical "publishers/<publisher>/models/<model>" format
+# returned by the MaaS gateway's /v1/models endpoint, e.g.
+#   publishers/redhat-ods-applications/models/qwen/Qwen2.5-0.5B-Instruct
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: claude-ogx-vllm-settings
+  name: claude-maas-vllm-settings
   labels:
-    app: claude-code-ogx-vllm
+    app: claude-code-maas-vllm
 data:
   settings.json: |
     {
-      "model": "vllm/YOUR_MODEL_ID"
+      "model": "publishers/YOUR-PUBLISHER/models/YOUR-MODEL-ID"
     }
 
 ---
@@ -78,9 +83,9 @@ data:
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: claude-ogx-vllm-mcp-config
+  name: claude-maas-vllm-mcp-config
   labels:
-    app: claude-code-ogx-vllm
+    app: claude-code-maas-vllm
 data:
   config.json: |
     {
@@ -92,9 +97,9 @@ data:
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: claude-ogx-vllm-skills
+  name: claude-maas-vllm-skills
   labels:
-    app: claude-code-ogx-vllm
+    app: claude-code-maas-vllm
 data: {}
 
 ---
@@ -102,9 +107,9 @@ data: {}
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
-  name: claude-ogx-vllm-workspace
+  name: claude-maas-vllm-workspace
   labels:
-    app: claude-code-ogx-vllm
+    app: claude-code-maas-vllm
 spec:
   accessModes:
     - ReadWriteOnce
@@ -117,9 +122,9 @@ spec:
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: claude-code-ogx-vllm
+  name: claude-code-maas-vllm
   labels:
-    app: claude-code-ogx-vllm
+    app: claude-code-maas-vllm
 spec:
   replicas: 1
   # Recreate strategy required for ReadWriteOnce PVC
@@ -127,11 +132,11 @@ spec:
     type: Recreate
   selector:
     matchLabels:
-      app: claude-code-ogx-vllm
+      app: claude-code-maas-vllm
   template:
     metadata:
       labels:
-        app: claude-code-ogx-vllm
+        app: claude-code-maas-vllm
     spec:
       securityContext:
         runAsNonRoot: true
@@ -154,42 +159,44 @@ spec:
             - name: CLAUDE_CONFIG_DIR
               value: "/workspace/.claude"
             # ===========================================
-            # OGX Gateway Connection
+            # MaaS Gateway Connection
             # ===========================================
-            # OGX gateway URL - UPDATE THIS
-            # For internal service: http://ogx.namespace.svc.cluster.local:8321
-            # For external route: https://ogx-route.apps.cluster.domain
+            # MaaS gateway URL - UPDATE THIS with your cluster domain
+            # Get the host with:
+            #   oc get route maas-default-gateway -n openshift-ingress \
+            #     -o jsonpath='{.spec.host}'
             - name: ANTHROPIC_BASE_URL
-              value: YOUR_OGX_URL
-            # Auth token sent to the backend as a Bearer token.
+              value: https://maas-default-gateway-openshift-ingress.apps.YOUR-CLUSTER-DOMAIN/v1
+            # MaaS API key (sk-oai-...) sent to the gateway as a Bearer token.
+            # Create one via POST /maas-api/v1/api_keys - see ../maas/README.md.
             # Using ANTHROPIC_AUTH_TOKEN (instead of ANTHROPIC_API_KEY) skips
             # the interactive wizard's key confirmation page.
-            # Set to "fake" if no auth is required, or a real token if it is.
             - name: ANTHROPIC_AUTH_TOKEN
-              value: "fake"
-            # OGX remote::openai translation rejects extended-thinking requests.
-            # Enable thinking only with a native backend and passthrough provider
-            # that support it. See ../ogx/README.md#translation-limitations.
+              value: "sk-oai-YOUR-MAAS-API-KEY"
+            # Disables extended thinking. The gateway passes /v1/messages
+            # through natively, so enable it only if your backing model
+            # supports thinking requests.
             - name: MAX_THINKING_TOKENS
               value: "0"
             # Adds model to the Claude Code model picker menu
-            # Use "vllm/<model-id>" format for OGX routing
+            # Use the canonical "publishers/<publisher>/models/<model>" format
+            # returned by the MaaS gateway's /v1/models endpoint
             # Model to use for Claude Code sessions
             - name: CLAUDE_MODEL
-              value: "vllm/YOUR_MODEL_ID"
+              value: "publishers/YOUR-PUBLISHER/models/YOUR-MODEL-ID"
             - name: ANTHROPIC_CUSTOM_MODEL_OPTION
-              value: "vllm/YOUR_MODEL_ID"
+              value: "publishers/YOUR-PUBLISHER/models/YOUR-MODEL-ID"
             # ===========================================
             # Model Alias Overrides (Required)
             # ===========================================
             # Claude Code uses internal model aliases (haiku, sonnet, opus)
             # for certain operations. Override them to prevent 404 errors.
             - name: ANTHROPIC_DEFAULT_HAIKU_MODEL
-              value: "vllm/YOUR_MODEL_ID"
+              value: "publishers/YOUR-PUBLISHER/models/YOUR-MODEL-ID"
             - name: ANTHROPIC_DEFAULT_SONNET_MODEL
-              value: "vllm/YOUR_MODEL_ID"
+              value: "publishers/YOUR-PUBLISHER/models/YOUR-MODEL-ID"
             - name: ANTHROPIC_DEFAULT_OPUS_MODEL
-              value: "vllm/YOUR_MODEL_ID"
+              value: "publishers/YOUR-PUBLISHER/models/YOUR-MODEL-ID"
             # ===========================================
             # MLflow Tracing (Optional) — Python hook (default, MLflow 3.12)
             # See docs/mlflow-openshift-auth-and-tls.md for TLS and auth details.
@@ -271,16 +278,16 @@ spec:
       volumes:
         - name: workspace
           persistentVolumeClaim:
-            claimName: claude-ogx-vllm-workspace
+            claimName: claude-maas-vllm-workspace
         - name: skills
           configMap:
-            name: claude-ogx-vllm-skills
+            name: claude-maas-vllm-skills
             optional: true
         - name: mcp-config
           configMap:
-            name: claude-ogx-vllm-mcp-config
+            name: claude-maas-vllm-mcp-config
             optional: true
         - name: claude-settings
           configMap:
-            name: claude-ogx-vllm-settings
+            name: claude-maas-vllm-settings
             optional: true

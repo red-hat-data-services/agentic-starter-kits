@@ -234,7 +234,7 @@ from a pod or another process already running inside the cluster network.
 
 Edit `deploy/overlays/ci-testing/cluster.env` to change:
 
-- `LLM_BASE_URL` / `MODEL_ID` — main LLM backend (vLLM or OGX)
+- `LLM_BASE_URL` / `MODEL_ID` — main LLM backend (vLLM or the RHOAI MaaS gateway)
 - `CONTENT_SAFETY_*` — NIM classifier model (still NVIDIA-hosted)
 - `TOPIC_CONTROL_*` — topic-control classifier: `MODEL_ENGINE=openai` +
   `LLM_BASE_URL` pointing at `nemotron-3-5-content-safety-svc` (keep

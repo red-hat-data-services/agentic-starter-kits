@@ -12,7 +12,7 @@ Deploy [OpenClaw](https://github.com/openclaw/openclaw) on OpenShift using raw K
 - **Block storage class** (gp3-csi, managed-csi, thin-csi) — not NFS (SQLite requires POSIX file locking)
 - **A vLLM-compatible model endpoint** — either:
   - Direct vLLM server with `--enable-auto-tool-choice` and a `--tool-call-parser` that matches the model family (`openai` for gpt-oss, `hermes` for Qwen)
-  - OGX gateway proxying to vLLM (see [model-compatibility.md](model-compatibility.md) for tested models)
+  - MaaS gateway (`maas-default-gateway`) routing to llm-d/vLLM (see [model-compatibility.md](model-compatibility.md) for tested models)
 
 ### Verify prerequisites
 
@@ -26,7 +26,7 @@ Check that the `Server Version` line reports 4.17 or newer. A namespace-scoped u
 
 ### Find your model ID
 
-Query your model endpoint to discover the exact model ID. The ID format differs depending on whether you use vLLM directly or through OGX:
+Query your model endpoint to discover the exact model ID. The ID format differs depending on whether you use vLLM directly or through the MaaS gateway:
 
 ```bash
 curl -s https://<your-endpoint>/v1/models | python3 -m json.tool
@@ -45,14 +45,13 @@ curl -s https://<your-endpoint>/v1/models | python3 -m json.tool
 }
 ```
 
-**OGX gateway** prefixes the model with `vllm/`:
+**MaaS gateway** returns canonical publisher IDs:
 
 ```text
 {
   "data": [
     {
-      "id": "vllm/gpt-oss-120b",
-      "owned_by": "ogx"
+      "id": "publishers/redhat-ods-applications/models/qwen/Qwen2.5-0.5B-Instruct"
     }
   ]
 }
@@ -66,25 +65,25 @@ Use the **exact** `id` value from the response as `models[].id` in your ConfigMa
 
 Edit `manifests/02-configmap.yaml` and replace the placeholder values:
 
-- `YOUR-VLLM-OR-OGX-ENDPOINT` — your vLLM or OGX endpoint hostname
+- `YOUR-VLLM-OR-MAAS-ENDPOINT` — your vLLM endpoint hostname, or the MaaS gateway hostname (e.g. `maas-default-gateway-openshift-ingress.apps.YOUR-CLUSTER-DOMAIN`)
 - `YOUR-MODEL-ID` — the model ID from the `/v1/models` query above
 
-**Via OGX gateway** — OGX prefixes model IDs with `vllm/`, so `agents.defaults.model` ends up as `vllm/vllm/<model>` (provider prefix + OGX model ID — the double `vllm/` is intentional):
+**Via MaaS gateway** — the gateway returns canonical `publishers/...` model IDs, so `agents.defaults.model` is the provider prefix plus the canonical ID:
 
 ```json
 "agents": {
   "defaults": {
-    "model": "vllm/vllm/gpt-oss-120b"
+    "model": "vllm/publishers/redhat-ods-applications/models/qwen/Qwen2.5-0.5B-Instruct"
   }
 },
 "models": {
   "providers": {
     "vllm": {
-      "baseUrl": "https://ogx-my-namespace.apps.my-cluster.example.com/v1",
+      "baseUrl": "https://maas-default-gateway-openshift-ingress.apps.my-cluster.example.com/v1",
       "apiKey": "${VLLM_API_KEY}",
       "models": [{
-        "id": "vllm/gpt-oss-120b",
-        "name": "vllm/gpt-oss-120b"
+        "id": "publishers/redhat-ods-applications/models/qwen/Qwen2.5-0.5B-Instruct",
+        "name": "Qwen2.5-0.5B-Instruct"
       }]
     }
   }
@@ -120,7 +119,7 @@ Notice the `agents.defaults.model` field uses the format `<provider>/<model-id>`
 Edit `manifests/01-secret.yaml`:
 
 - `OPENCLAW_GATEWAY_TOKEN` — replace `CHANGE-ME` with a token for the Control UI
-- `VLLM_API_KEY` — set to your vLLM/OGX API key, or leave as `not-needed` for unauthenticated endpoints
+- `VLLM_API_KEY` — set to your vLLM API key or MaaS API key (`sk-oai-...`), or leave as `not-needed` for unauthenticated endpoints
 
 ### Step 3: Check the storage class
 

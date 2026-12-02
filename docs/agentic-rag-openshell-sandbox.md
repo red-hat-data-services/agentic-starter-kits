@@ -6,12 +6,17 @@ a public HTTPS URL — from zero to a queryable agent.
 
 All commands run from `agents/langgraph/templates/agentic_rag/`.
 
+> **Note (RHOAI 3.6):** OGX public endpoints were removed in RHOAI 3.6 — OGX is now an internal-only backend, and
+> the MaaS gateway that serves as the platform's public entrypoint does not yet serve the `vector_io` API this RAG
+> flow depends on. This guide describes the OGX-era flow and is kept for reference; the agentic_rag kit's MaaS
+> migration is tracked separately. Do not follow it against a RHOAI 3.6+ cluster expecting an OGX server to exist.
+
 ## Prerequisites
 
 - OpenShift cluster with admin access (`oc` logged in)
 - `openshell` CLI installed - see [OpenShell installation](https://github.com/NVIDIA/OpenShell?tab=readme-ov-file#installation)
 - `helm` v3 installed
-- OGX instance with API key, embedding model, and vector store configured
+- An OGX-era model server (pre-RHOAI 3.6) with API key, embedding model, and vector store configured — see the note above
 - **Red Hat build of Agent Sandbox** operator installed (namespace `agent-sandbox-system`)
 
 ---
@@ -22,7 +27,8 @@ All commands run from `agents/langgraph/templates/agentic_rag/`.
 make init   # creates .env from .env.example
 ```
 
-Edit `.env` and fill in:
+Edit `.env` and fill in (the example values reflect the OGX-era server this flow was written against —
+see the note above):
 
 | Variable | Example | Description |
 |---|---|---|

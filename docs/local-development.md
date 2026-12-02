@@ -1,10 +1,16 @@
 # Local Development
 
-Run agents locally using Ollama and OGX for model serving, or connect to any OpenAI-compatible API.
+Run agents locally using Ollama for model serving, or connect to any OpenAI-compatible API — including the MaaS gateway on a RHOAI 3.6 cluster.
+
+> **Migrating from OGX:** RHOAI 3.6 removed OGX's public endpoints; the MaaS
+> gateway (Praxis) is the supported public entrypoint on-cluster, and local
+> development now talks to Ollama directly — the local OGX translation layer is
+> no longer needed for standard agents. See [Option C](#option-c-rhoai-maas-gateway)
+> for cluster-backed serving and the migration notes below.
 
 **Windows users:** The Makefiles require a bash-compatible shell. Use [WSL](https://learn.microsoft.com/en-us/windows/wsl/install), [Git Bash](https://git-scm.com/install/), or a similar environment.
 
-## Option A: Ollama + OGX (fully local)
+## Option A: Ollama (fully local)
 
 ### 1. Install Ollama
 
@@ -36,30 +42,19 @@ For RAG agents that need embeddings:
 ollama pull embeddinggemma:latest
 ```
 
-### 3. Start OGX Server
-
-From a standard agent directory (e.g., `agents/langgraph/templates/react_agent`):
+### 3. Configure and Run an Agent
 
 ```bash
 cd agents/langgraph/templates/react_agent   # or any other standard agent
 make init
 make env
-make ogx-server
 ```
 
-The `make ogx-server` target installs OGX, starts it with `run_ogx_server.yaml`, and serves requests on `http://localhost:8321`.
-
-### 4. Configure and Run an Agent
-
-```bash
-cd agents/langgraph/templates/react_agent   # or any other agent
-```
-
-Edit `.env`:
+Edit `.env` — point `BASE_URL` straight at Ollama's OpenAI-compatible API:
 
 ```ini
-API_KEY=dummy
-BASE_URL=http://localhost:8321/v1
+API_KEY=not-needed-for-local-development
+BASE_URL=http://localhost:11434/v1
 MODEL_ID=llama3.2:3b
 ```
 
@@ -69,7 +64,12 @@ make run-app
 
 The agent starts on `http://localhost:8000`.
 
-> **Note:** Non-standard agents like `agents/langflow/templates/simple_tool_calling_agent` use different local run commands. Follow the agent-specific README when its Makefile does not provide the standard `make env` / `make ogx-server` / `make run-app` workflow.
+> **Note:** Non-standard agents like `agents/langflow/templates/simple_tool_calling_agent` use different local run commands. Follow the agent-specific README when its Makefile does not provide the standard `make env` / `make run-app` workflow.
+
+> **Note for `langgraph/templates/agentic_rag`:** this agent additionally
+> needs a vector store server (vector_io API) behind the same endpoint. Its
+> local-dev flow keeps the previous local llama-stack/OGX server until its
+> MaaS migration lands (tracked separately); see its README.
 
 ## Option B: OpenAI-Compatible API
 
@@ -80,6 +80,35 @@ API_KEY=sk-...
 BASE_URL=https://api.openai.com/v1
 MODEL_ID=gpt-4o
 ```
+
+## Option C: RHOAI MaaS gateway
+
+To develop locally against a RHOAI 3.6 cluster's served models, use the MaaS
+gateway (Praxis) — the same coordinates the kits use when deployed:
+
+```ini
+API_KEY=sk-oai-...   # MaaS API key
+BASE_URL=https://maas-default-gateway-openshift-ingress.apps.<cluster-domain>/v1
+MODEL_ID=publishers/<namespace>/models/<model>
+```
+
+Create a key and discover the gateway host and model IDs with:
+
+```bash
+oc get route maas-default-gateway -n openshift-ingress -o jsonpath='{.spec.host}{"\n"}'
+
+curl -sk -X POST \
+  -H "Authorization: Bearer $(oc whoami -t)" \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"local-dev","expiresIn":"24h","subscription":"<SUBSCRIPTION>"}' \
+  "https://$(oc get route maas-default-gateway -n openshift-ingress \
+    -o jsonpath='{.spec.host}')/maas-api/v1/api-keys"
+
+curl -s https://<GATEWAY_HOST>/v1/models -H "Authorization: Bearer $API_KEY"
+```
+
+See [llm-d-deployment.md](llm-d-deployment.md#authentication) for the full
+authentication walkthrough.
 
 ## Testing the Agent
 

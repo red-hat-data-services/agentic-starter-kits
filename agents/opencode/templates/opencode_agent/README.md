@@ -9,7 +9,7 @@ AI-powered terminal-based coding agent built on [OpenCode](https://github.com/an
 | Backend | Description |
 |---------|-------------|
 | vLLM | Self-hosted OpenAI-compatible model serving |
-| vLLM via OGX | vLLM routed through an OGX gateway |
+| MaaS gateway | vLLM/llm-d models routed through the RHOAI MaaS gateway |
 
 ## Key features
 

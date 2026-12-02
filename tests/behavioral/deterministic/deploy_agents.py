@@ -72,7 +72,7 @@ EXCLUDED_AGENTS = (
     # bypass the proxy and green the gate against an *unguarded* agent -- silent,
     # so it gets its own ticket rather than a rushed special case.
     "langgraph/examples/guardrailed_agent",
-    # RHAIENG-7095: the OGX llama-stack has no vector stores, so VECTOR_STORE_ID is
+    # RHAIENG-7095: the MaaS gateway has no vector stores, so VECTOR_STORE_ID is
     # stale and retrieval fails with `Vector_store '...' not found`. Cluster data,
     # not code -- the ENV_SOURCE_ALIASES entry below stays, ready for the store's
     # return.
@@ -109,13 +109,17 @@ ENV_SOURCE_ALIASES: dict[str, dict[str, str]] = {
         "BASE_URL": "OPENAI_BASE_URL",
         "MODEL_ID": "OPENAI_MODEL_ID",
     },
-    # Talks to the llama-stack/OGX endpoint that also serves its vector store,
+    # Talks to a server that also serves its vector store (vector_io),
     # not the plain vLLM service. With the shared BASE_URL its retrieval calls
     # 404 on /v1/vector-io/query and every retrieval btest fails at request time
     # -- the deploy gates pass, because /health does not touch the vector store.
+    # Renamed from OGX_* in the OGX -> Praxis/MaaS endpoint migration
+    # (RHAI-57246); until agentic-rag's MaaS migration lands (P1-11), the
+    # MAAS_* vars must name an endpoint that serves both inference and
+    # vector_io.
     "langgraph/templates/agentic_rag": {
-        "BASE_URL": "OGX_BASE_URL",
-        "MODEL_ID": "OGX_MODEL_ID",
+        "BASE_URL": "MAAS_BASE_URL",
+        "MODEL_ID": "MAAS_MODEL_ID",
     },
 }
 

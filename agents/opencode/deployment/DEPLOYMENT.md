@@ -32,7 +32,7 @@ This guide covers deploying [OpenCode](https://opencode.ai) as a coding agent on
 ## Prerequisites
 
 - OpenShift 4.17+ cluster with `oc` CLI authenticated
-- A model serving endpoint — vLLM, KServe, RHOAI model serving, or OGX — exposing an OpenAI-compatible API on a cluster-internal Service
+- A model serving endpoint — vLLM, KServe, RHOAI model serving, or the MaaS gateway — exposing an OpenAI-compatible API on a cluster-internal Service
 - Block storage class (gp3-csi, managed-csi, thin-csi) for the workspace PVC
 
 ## Project Structure
@@ -48,7 +48,7 @@ deployment/
 │   ├── route.yaml
 │   ├── pvc.yaml
 │   ├── entrypoint.sh             # Container entrypoint (config, MCP, mode switching)
-│   └── config-template.json      # OpenCode provider config (vLLM + OGX)
+│   └── config-template.json      # OpenCode provider config (vLLM + MaaS)
 ├── overlays/
 │   ├── cli/                      # CLI mode (no OAuth, no Route, oc exec)
 │   ├── example/                  # Template for custom environments
@@ -114,7 +114,7 @@ See [docs/mlflow-tracing-setup.md](docs/mlflow-tracing-setup.md) for full config
 | Small model | `manifests/config-template.json` (`small_model`) | Defaults to `MODEL_NAME`; edit the template to use a separate placeholder (e.g. `${SMALL_MODEL_NAME}`) for lighter tasks |
 | Storage class | `manifests/kustomization.yaml` (patch section) | Default PVC is 10Gi |
 | MCP servers | ConfigMap `opencode-web-mcp` | Optional; merged into config at startup |
-| Provider (vLLM vs OGX) | `manifests/config-template.json` (`enabled_providers`) | Both enabled by default |
+| Provider (vLLM vs MaaS) | `manifests/config-template.json` (`enabled_providers`) | Both enabled by default |
 
 ### Session Persistence
 

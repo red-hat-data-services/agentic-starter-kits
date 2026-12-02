@@ -55,8 +55,8 @@ _FULLY_CONFIGURED = {
     "OPENAI_API_KEY": "k",
     "OPENAI_BASE_URL": "https://api.openai.com/v1",
     "OPENAI_MODEL_ID": "gpt-4o",
-    "OGX_BASE_URL": "http://ogx:8321/v1",
-    "OGX_MODEL_ID": "vllm/qwen",
+    "MAAS_BASE_URL": "http://maas-gateway/v1",
+    "MAAS_MODEL_ID": "publishers/ns/models/qwen",
 }
 
 
@@ -639,7 +639,7 @@ def test_deploy_agent_waits_for_the_rollout_before_probing(monkeypatch) -> None:
     ]
 
 
-def test_agentic_rag_prefers_the_ogx_endpoint() -> None:
+def test_agentic_rag_prefers_the_maas_endpoint() -> None:
     shared = {
         "API_KEY": "k",
         "BASE_URL": "http://vllm-svc:8000/v1",
@@ -662,10 +662,14 @@ def test_agentic_rag_prefers_the_ogx_endpoint() -> None:
         )
 
     aliased = env_map(
-        {**shared, "OGX_BASE_URL": "http://ogx:8321/v1", "OGX_MODEL_ID": "vllm/qwen"}
+        {
+            **shared,
+            "MAAS_BASE_URL": "http://maas-gateway/v1",
+            "MAAS_MODEL_ID": "publishers/ns/models/qwen",
+        }
     )
-    assert aliased["BASE_URL"] == "http://ogx:8321/v1"
-    assert aliased["MODEL_ID"] == "vllm/qwen"
+    assert aliased["BASE_URL"] == "http://maas-gateway/v1"
+    assert aliased["MODEL_ID"] == "publishers/ns/models/qwen"
 
     # An unset alias must NOT fall back to the shared value. The alias exists
     # because the shared endpoint is wrong for this agent, so falling back would
@@ -673,7 +677,7 @@ def test_agentic_rag_prefers_the_ogx_endpoint() -> None:
     # thing. Fail, naming the alias rather than the agent.yaml var.
     with pytest.raises(MissingEnvError) as exc:
         env_map(shared)
-    assert exc.value.missing == ["OGX_BASE_URL", "OGX_MODEL_ID"]
+    assert exc.value.missing == ["MAAS_BASE_URL", "MAAS_MODEL_ID"]
 
 
 def test_empty_alias_does_not_fall_back_to_the_shared_endpoint() -> None:

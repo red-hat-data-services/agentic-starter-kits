@@ -12,7 +12,7 @@
 #   Authentication:
 #     ANTHROPIC_API_KEY        - API key for Anthropic (or compatible endpoint)
 #     ANTHROPIC_AUTH_TOKEN      - Bearer token (skips interactive key confirmation)
-#     ANTHROPIC_BASE_URL       - Custom API endpoint (vLLM, OGX, etc.)
+#     ANTHROPIC_BASE_URL       - Custom API endpoint (vLLM, MaaS gateway, etc.)
 #
 #   Vertex AI Authentication (alternative to ANTHROPIC_API_KEY):
 #     CLAUDE_CODE_USE_VERTEX       - Set to "1" to enable Vertex AI mode

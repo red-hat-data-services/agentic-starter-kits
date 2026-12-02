@@ -7,7 +7,8 @@ metadata:
 data:
   # YOUR-MODEL-ID: use the exact "id" from your endpoint's /v1/models response.
   #   Direct vLLM returns e.g. "gpt-oss-120b"
-  #   OGX returns e.g. "vllm/gpt-oss-120b" (includes vllm/ prefix)
+  #   The MaaS gateway returns canonical IDs e.g.
+  #     "publishers/redhat-ods-applications/models/qwen/Qwen2.5-0.5B-Instruct"
   # See docs/raw-deployment.md for details.
   openclaw.json: |
     {
@@ -32,7 +33,7 @@ data:
         "mode": "replace",
         "providers": {
           "vllm": {
-            "baseUrl": "https://YOUR-VLLM-OR-OGX-ENDPOINT/v1",
+            "baseUrl": "https://YOUR-VLLM-OR-MAAS-ENDPOINT/v1",
             "api": "openai-completions",
             "apiKey": "${VLLM_API_KEY}",
             "models": [
