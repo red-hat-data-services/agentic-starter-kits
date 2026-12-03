@@ -114,8 +114,9 @@ ENV_SOURCE_ALIASES: dict[str, dict[str, str]] = {
     # 404 on /v1/vector-io/query and every retrieval btest fails at request time
     # -- the deploy gates pass, because /health does not touch the vector store.
     # Renamed from OGX_* in the OGX -> Praxis/MaaS endpoint migration
-    # (RHAI-57246); until agentic-rag's MaaS migration lands (P1-11), the
-    # MAAS_* vars must name an endpoint that serves both inference and
+    # (RHAI-57246); until agentic-rag's MaaS migration lands (a follow-up of
+    # that ticket, blocked on the gateway serving vector_io -- RHAIENG-7095),
+    # the MAAS_* vars must name an endpoint that serves both inference and
     # vector_io.
     "langgraph/templates/agentic_rag": {
         "BASE_URL": "MAAS_BASE_URL",

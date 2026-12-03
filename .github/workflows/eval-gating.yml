@@ -105,8 +105,9 @@ jobs:
       # LLM endpoint, because the vector store must live behind the same server
       # and the shared BASE_URL 404s on /v1/vector-io/query (see
       # ENV_SOURCE_ALIASES). Renamed from OGX_* in the OGX -> Praxis/MaaS
-      # endpoint migration (RHAI-57246); agentic-rag's MaaS migration is
-      # tracked separately (P1-11).
+      # endpoint migration (RHAI-57246); agentic-rag's MaaS migration is a
+      # follow-up of that ticket (blocked on the gateway serving vector_io,
+      # RHAIENG-7095).
       MAAS_BASE_URL: ${{ vars.MAAS_BASE_URL }}
       MAAS_MODEL_ID: ${{ vars.MAAS_MODEL_ID }}
       EMBEDDING_MODEL: ${{ vars.EMBEDDING_MODEL }}

@@ -33,7 +33,8 @@ PATTERNS: dict[str, re.Pattern[str]] = {
 # Deliberate OGX references, by path prefix (file or directory).
 ALLOWED_PATHS: tuple[str, ...] = (
     # agentic_rag keeps its local llama-stack flow until its MaaS migration
-    # (P1-11): the local server provides the vector_io API it needs.
+    # (a RHAI-57246 follow-up, blocked on the gateway serving vector_io,
+    # RHAIENG-7095): the local server provides the vector_io API it needs.
     "agents/langgraph/templates/agentic_rag/",
     # Root config for that local flow.
     "run_ogx_server.yaml",
