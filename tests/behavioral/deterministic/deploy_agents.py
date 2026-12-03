@@ -72,12 +72,6 @@ EXCLUDED_AGENTS = (
     # bypass the proxy and green the gate against an *unguarded* agent -- silent,
     # so it gets its own ticket rather than a rushed special case.
     "langgraph/examples/guardrailed_agent",
-    # The MaaS gateway has no vector stores, so VECTOR_STORE_ID is
-    # stale and retrieval fails with `Vector_store '...' not found`. A
-    # platform capability gap, not a code bug -- the ENV_SOURCE_ALIASES entry
-    # below stays, ready for when the gateway serves vector_io (tracked as a
-    # RHAI-57246 follow-up).
-    "langgraph/templates/agentic_rag",
 )
 
 FLOW_IMPORT = "flow-import"
@@ -109,18 +103,6 @@ ENV_SOURCE_ALIASES: dict[str, dict[str, str]] = {
         "API_KEY": "OPENAI_API_KEY",
         "BASE_URL": "OPENAI_BASE_URL",
         "MODEL_ID": "OPENAI_MODEL_ID",
-    },
-    # Talks to a server that also serves its vector store (vector_io),
-    # not the plain vLLM service. With the shared BASE_URL its retrieval calls
-    # 404 on /v1/vector-io/query and every retrieval btest fails at request time
-    # -- the deploy gates pass, because /health does not touch the vector store.
-    # Renamed from OGX_* in the OGX -> Praxis/MaaS endpoint migration
-    # (RHAI-57246); until agentic-rag's MaaS migration lands (a follow-up of
-    # that ticket, blocked on the gateway serving vector_io), the MAAS_* vars
-    # must name an endpoint that serves both inference and vector_io.
-    "langgraph/templates/agentic_rag": {
-        "BASE_URL": "MAAS_BASE_URL",
-        "MODEL_ID": "MAAS_MODEL_ID",
     },
 }
 

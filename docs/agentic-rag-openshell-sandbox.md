@@ -6,17 +6,17 @@ a public HTTPS URL — from zero to a queryable agent.
 
 All commands run from `agents/langgraph/templates/agentic_rag/`.
 
-> **Note (RHOAI 3.6):** OGX public endpoints were removed in RHOAI 3.6 — OGX is now an internal-only backend, and
-> the MaaS gateway that serves as the platform's public entrypoint does not yet serve the `vector_io` API this RAG
-> flow depends on. This guide describes the OGX-era flow and is kept for reference; the agentic_rag kit's MaaS
-> migration is tracked separately. Do not follow it against a RHOAI 3.6+ cluster expecting an OGX server to exist.
+> **Note (RHOAI 3.6):** OGX public endpoints were removed in RHOAI 3.6. This guide now uses the MaaS gateway
+> (Praxis) for both the LLM and embeddings, and a Milvus Lite database file inside the sandbox for vectors —
+> the same architecture as the kit's regular deployment flow. See [maas-quickstart.md](maas-quickstart.md)
+> for the full MaaS workflow, including API-key creation.
 
 ## Prerequisites
 
 - OpenShift cluster with admin access (`oc` logged in)
 - `openshell` CLI installed - see [OpenShell installation](https://github.com/NVIDIA/OpenShell?tab=readme-ov-file#installation)
 - `helm` v3 installed
-- An OGX-era model server (pre-RHOAI 3.6) with API key, embedding model, and vector store configured — see the note above
+- A RHOAI 3.6+ MaaS gateway serving a chat model and an embeddings model, with an API key (`sk-oai-…`) — see the note above
 - **Red Hat build of Agent Sandbox** operator installed (namespace `agent-sandbox-system`)
 
 ---
@@ -27,16 +27,15 @@ All commands run from `agents/langgraph/templates/agentic_rag/`.
 make init   # creates .env from .env.example
 ```
 
-Edit `.env` and fill in (the example values reflect the OGX-era server this flow was written against —
-see the note above):
+Edit `.env` and fill in:
 
 | Variable | Example | Description |
 |---|---|---|
-| `API_KEY` | `eyJhbG...` | OGX API key (JWT from Keycloak) |
-| `BASE_URL` | `https://server-ogx.<apps-domain>/v1` | OGX endpoint |
-| `MODEL_ID` | `maas-llm/qwen3-8b-fp8-dynamic` | LLM model |
-| `EMBEDDING_MODEL` | `maas-embedding/redhataibge-m3` | Embedding model (must be in OGX `allowed_models`) |
-| `VECTOR_STORE_PROVIDER` | `milvus` | Vector store backend (must match OGX provider config) |
+| `API_KEY` | `sk-oai-...` | MaaS gateway API key |
+| `BASE_URL` | `https://maas-default-gateway-openshift-ingress.<apps-domain>/v1` | MaaS gateway endpoint |
+| `MODEL_ID` | `publishers/<ns>/models/Qwen/Qwen2.5-7B-Instruct` | LLM model (canonical ID from `GET /v1/models`) |
+| `EMBEDDING_MODEL` | `publishers/<ns>/models/nomic-ai/nomic-embed-text-v1.5` | Embeddings model served by the same gateway |
+| `VECTOR_STORE_PROVIDER` | `milvus` | Vector store backend — `milvus` keeps vectors in a Milvus Lite file inside the sandbox |
 
 ## Step 2 — Install openShell gateway and connect CLI
 
@@ -97,8 +96,8 @@ independently for debugging):
 |---|---|
 | `make create-sandbox` | Grants image-pull access, deletes any existing sandbox, creates a new one (120s timeout) |
 | `make wait-sandbox` | Polls until the sandbox phase is `Ready` (max 150s) |
-| `make setup-egress` | Resolves the python binary path inside the sandbox, adds egress policy for OGX and K8s API |
-| `make load-docs-sandbox` | Loads documents into a new vector store, updates `VECTOR_STORE_ID` in `.env` |
+| `make setup-egress` | Resolves the python binary path inside the sandbox, adds egress policy for the gateway (LLM + embeddings) and K8s API |
+| `make load-docs-sandbox` | Seeds the sample documents into the sandbox vector store (optional — the agent also auto-seeds on startup) |
 | `make start-agent` | Creates `agent-client` SA, generates token (stored in `agent-client-token` Secret), starts uvicorn, exposes the service URL, creates an OpenShift Route |
 
 At the end it prints the agent URL and a curl example.
@@ -226,11 +225,11 @@ are untouched).
 
 ## Troubleshooting
 
-**Agent returns `null` responses**: Vector store ID doesn't exist or is stale. Clear `VECTOR_STORE_ID=` in `.env`, run `make load-docs-sandbox` to create a new vector store, then restart agent with `make start-agent`.
+**Agent returns `null` responses**: The vector store may be empty or the collection misconfigured. Run `make load-docs-sandbox` to seed it, then restart the agent with `make start-agent`.
 
-**Backend returns 401 Unauthorized**: Model backend ServiceAccount token may have expired. Check backend logs and regenerate SA token if needed.
+**Backend returns 401 Unauthorized**: MaaS API key may have expired or been revoked. Generate a new key and update `API_KEY` in `.env` (see [maas-quickstart.md](maas-quickstart.md)).
 
-**Embedding model not in allowed list**: Model provider configuration may have empty allowed models list. Verify provider config includes the model name.
+**Embeddings requests fail**: `EMBEDDING_MODEL` must be an embeddings model registered behind the gateway (check `GET /v1/models`), and `EMBEDDING_DIMENSION` must match its output dimension.
 
 ## Cleanup
 

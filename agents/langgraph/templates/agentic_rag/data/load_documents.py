@@ -1,112 +1,36 @@
 """
-Script to load documents from text files into an OGX-backed vector store.
+Script to load documents from text files into the agent's vector store.
 
-If VECTOR_STORE_ID is set, documents are added to the existing store.
-Otherwise, a new vector store is created using VECTOR_STORE_NAME,
-its ID is printed and written back into the .env file.
+If the collection is empty, documents are chunked, embedded via the
+OpenAI-compatible embeddings endpoint (BASE_URL / EMBEDDING_MODEL), and
+inserted into the configured vector store (VECTOR_STORE_PROVIDER:
+pgvector or milvus). If the collection already has content, the script
+exits unless --replace is passed, in which case it re-creates it.
+
+The same logic runs automatically on agent startup when AUTO_SEED=true
+(the default) and the collection is empty, so a deployment pointing at a
+fresh database becomes usable without a manual seeding step.
 """
 
-import uuid
-from os import getenv
+import argparse
+import sys
 from pathlib import Path
 
 from dotenv import load_dotenv
 from langchain_community.document_loaders import TextLoader
-from langchain_openai import OpenAIEmbeddings
 from langchain_text_splitters import RecursiveCharacterTextSplitter
-from ogx_client import OgxClient
+
+# Allow running both as `python data/load_documents.py` from the kit root
+# and as `python -m` from elsewhere.
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from src.agentic_rag.vector_store import get_vector_store  # noqa: E402
 
 load_dotenv(verbose=True)
 
 
-def update_env_file(key: str, value: str):
-    """Update or add a key=value pair in the .env file next to this script."""
-    env_path = (
-        Path(__file__).resolve().parent.parent / ".env"
-    )  # data/ -> agentic_rag/.env
-    if not env_path.exists():
-        env_path.write_text(f"{key}={value}\n")
-        return
-
-    lines = env_path.read_text().splitlines()
-    found = False
-    for i, line in enumerate(lines):
-        stripped = line.strip()
-        if stripped.startswith(f"{key}=") or stripped == key:
-            lines[i] = f"{key}={value}"
-            found = True
-            break
-    if not found:
-        lines.append(f"{key}={value}")
-
-    env_path.write_text("\n".join(lines) + "\n")
-
-
-def load_and_index_documents(
-    docs_to_load: str | None = None,
-    embedding_model: str | None = None,
-    base_url: str | None = None,
-    api_key: str | None = None,
-    chunk_size: int = 512,
-    chunk_overlap: int = 128,
-):
-    """
-    Load documents from directory and index them in a vector store.
-
-    Args:
-        docs_to_load: Directory containing text files to load
-        embedding_model: Name of the embedding model
-        base_url: Base URL for embeddings API
-        api_key: API key for embeddings
-        chunk_size: Size of text chunks
-        chunk_overlap: Overlap between chunks
-    """
-    if not embedding_model:
-        embedding_model = getenv("EMBEDDING_MODEL")
-
-    if not base_url:
-        base_url = getenv("BASE_URL")
-
-    if not api_key:
-        api_key = getenv("API_KEY") or "not-needed-for-local-development"
-
-    if not docs_to_load:
-        docs_to_load = getenv("DOCS_TO_LOAD")
-
-    if not base_url:
-        raise ValueError("BASE_URL must be set in environment or passed as argument")
-
-    # OgxClient internally appends /v1, so strip it from base_url if present
-    ogx_base_url = base_url.rstrip("/").removesuffix("/v1")
-    client = OgxClient(
-        base_url=ogx_base_url,
-        api_key=api_key,
-    )
-
-    vector_store_id = (getenv("VECTOR_STORE_ID") or "").strip().strip("\"'") or None
-    provider_id = (getenv("VECTOR_STORE_PROVIDER") or "").strip() or "milvus"
-    embedding_dimension = int(getenv("EMBEDDING_DIMENSION", "768"))
-
-    if vector_store_id:
-        # Use existing vector store
-        print(f"Using existing vector store: {vector_store_id}")
-    else:
-        # Create a new vector store
-        vector_store = client.vector_stores.create(
-            extra_body={
-                "provider_id": provider_id,
-                "embedding_model": embedding_model,
-                "embedding_dimension": embedding_dimension,
-            },
-        )
-        vector_store_id = vector_store.id
-        print(f"Vector store created: id={vector_store_id} name={vector_store.name}")
-
-        # Persist the new ID to .env
-        update_env_file("VECTOR_STORE_ID", vector_store_id)
-        print(f"Updated .env with VECTOR_STORE_ID={vector_store_id}")
-        print("NOTE!: Please use `source ./init.sh' to update the env variables.")
-
+def chunk_documents(docs_to_load: str, chunk_size: int = 512, chunk_overlap: int = 128):
+    """Load a text file and split it into filtered chunks."""
     print("Loading documents from directory...")
     loader = TextLoader(docs_to_load)
     documents = loader.load()
@@ -127,49 +51,70 @@ def load_and_index_documents(
         if content and not all(c in "=-_*#|\n\r\t " for c in content):
             chunks.append(content)
     print(f"Created {len(chunks)} chunks (filtered out empty/separator chunks)")
+    return chunks
 
-    print("\nInitializing embeddings...")
-    embeddings = OpenAIEmbeddings(
-        model=embedding_model,
-        api_key=api_key or "not-needed-for-local-development",
-        base_url=base_url
-        if base_url.rstrip("/").endswith("/v1")
-        else base_url.rstrip("/") + "/v1",
-        check_embedding_ctx_length=False,  # prevent fail if embedding model is not registered in OpenAI Registry
+
+def seed_vector_store(docs_to_load: str | None = None, replace: bool = False) -> int:
+    """Index documents into the configured vector store. Returns chunk count."""
+    import os
+
+    if not docs_to_load:
+        docs_to_load = os.getenv("DOCS_TO_LOAD", "./data/sample_knowledge.txt")
+
+    vector_store = get_vector_store()
+
+    existing = 0
+    try:
+        existing = len(vector_store.get().get("documents") or [])
+    except Exception:
+        # Backend does not support .get() or is not reachable yet; treat as empty.
+        existing = 0
+
+    if existing and not replace:
+        print(
+            f"Vector store already has {existing} documents; skipping seeding"
+            " (pass --replace to re-create)"
+        )
+        return 0
+
+    if existing and replace:
+        print("Re-creating collection (--replace)...")
+        try:
+            vector_store.delete_collection()
+            vector_store = get_vector_store()
+        except Exception as exc:  # pragma: no cover - backend-specific
+            print(f"delete_collection not supported ({exc}); adding anyway")
+
+    chunks = chunk_documents(docs_to_load)
+    if not chunks:
+        print("No chunks to insert")
+        return 0
+
+    metadatas = [
+        {"source": Path(docs_to_load).name, "chunk_index": i}
+        for i in range(len(chunks))
+    ]
+    ids = vector_store.add_texts(texts=chunks, metadatas=metadatas)
+
+    print(f"Done! {len(ids)} chunks inserted into the vector store")
+    return len(ids)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--docs",
+        default=None,
+        help="Path to the text file to index (default: $DOCS_TO_LOAD or ./data/sample_knowledge.txt)",
     )
-
-    print("Creating embeddings...")
-    embedding_vectors = embeddings.embed_documents(texts=chunks)
-
-    print("Formatting chunks...")
-    formatted_chunks = []
-    for i, (text, embedding_vec) in enumerate(zip(chunks, embedding_vectors)):
-        chunk = {
-            "chunk_id": str(uuid.uuid4()),
-            "content": text,
-            "embedding": embedding_vec,
-            "embedding_dimension": embedding_dimension,
-            "embedding_model": embedding_model,
-            "chunk_metadata": {
-                "document_id": "doc_1",
-                "source": "sample_knowledge.txt",
-            },
-            "metadata": {
-                "chunk_index": i,
-            },
-        }
-        formatted_chunks.append(chunk)
-
-    print("\nLoading chunks to Vector Store...")
-    client.vector_io.insert(
-        chunks=formatted_chunks,
-        vector_store_id=vector_store_id,
+    parser.add_argument(
+        "--replace",
+        action="store_true",
+        help="Re-create the collection even if it already has documents",
     )
-
-    print(
-        f"Done! {len(formatted_chunks)} chunks inserted into vector store {vector_store_id}"
-    )
+    args = parser.parse_args()
+    seed_vector_store(docs_to_load=args.docs, replace=args.replace)
 
 
 if __name__ == "__main__":
-    load_and_index_documents()
+    main()

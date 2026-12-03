@@ -55,8 +55,15 @@ _FULLY_CONFIGURED = {
     "OPENAI_API_KEY": "k",
     "OPENAI_BASE_URL": "https://api.openai.com/v1",
     "OPENAI_MODEL_ID": "gpt-4o",
-    "MAAS_BASE_URL": "http://maas-gateway/v1",
-    "MAAS_MODEL_ID": "publishers/ns/models/qwen",
+    "EMBEDDING_MODEL": "publishers/ns/models/nomic-embed",
+    "EMBEDDING_DIMENSION": "768",
+    "VECTOR_STORE_PROVIDER": "pgvector",
+    "VECTOR_STORE_COLLECTION": "agentic_rag",
+    "POSTGRES_HOST": "postgres.ci-testing.svc.cluster.local",
+    "POSTGRES_PORT": "5432",
+    "POSTGRES_DB": "agent_memory",
+    "POSTGRES_USER": "agent",
+    "POSTGRES_PASSWORD": "pw",
 }
 
 
@@ -639,45 +646,36 @@ def test_deploy_agent_waits_for_the_rollout_before_probing(monkeypatch) -> None:
     ]
 
 
-def test_agentic_rag_prefers_the_maas_endpoint() -> None:
-    shared = {
-        "API_KEY": "k",
-        "BASE_URL": "http://vllm-svc:8000/v1",
-        "MODEL_ID": "qwen2-5-7b-instruct",
-        "EMBEDDING_MODEL": "e",
-        "EMBEDDING_DIMENSION": "384",
-        "VECTOR_STORE_PROVIDER": "milvus",
-        "VECTOR_STORE_ID": "v",
-    }
-    aliases = deploy_agents.ENV_SOURCE_ALIASES["langgraph/templates/agentic_rag"]
+def test_agentic_rag_builds_from_shared_env() -> None:
+    """agentic_rag uses the shared BASE_URL/MODEL_ID/API_KEY plus its RAG vars.
 
-    def env_map(environ):
-        return build_env_map(
-            AGENTS_DIR / "langgraph/templates/agentic_rag",
-            "ci-testing",
-            container_image="img:latest",
-            include_mlflow=False,
-            environ=environ,
-            aliases=aliases,
-        )
-
-    aliased = env_map(
-        {
-            **shared,
-            "MAAS_BASE_URL": "http://maas-gateway/v1",
-            "MAAS_MODEL_ID": "publishers/ns/models/qwen",
-        }
+    It previously needed an ENV_SOURCE_ALIASES entry pointing at a separate
+    endpoint that also served vector_io; since its migration off OGX vector_io
+    (RHAI-57246) its LLM and embeddings both come from the shared endpoint and
+    its vectors live in the CI Postgres, so no alias remains. This test pins
+    that: if the deploy silently drops a RAG var, the btests fail at request
+    time while the deploy gates stay green.
+    """
+    env_map = build_env_map(
+        AGENTS_DIR / "langgraph/templates/agentic_rag",
+        "ci-testing",
+        container_image="img:latest",
+        include_mlflow=False,
+        environ={
+            "API_KEY": "k",
+            "BASE_URL": "https://maas-gateway/v1",
+            "MODEL_ID": "publishers/ns/models/qwen",
+            **{
+                k: v
+                for k, v in _FULLY_CONFIGURED.items()
+                if k.startswith(("EMBEDDING_", "VECTOR_STORE_", "POSTGRES_"))
+            },
+        },
     )
-    assert aliased["BASE_URL"] == "http://maas-gateway/v1"
-    assert aliased["MODEL_ID"] == "publishers/ns/models/qwen"
-
-    # An unset alias must NOT fall back to the shared value. The alias exists
-    # because the shared endpoint is wrong for this agent, so falling back would
-    # deploy against the vLLM service and pass -- a green gate testing the wrong
-    # thing. Fail, naming the alias rather than the agent.yaml var.
-    with pytest.raises(MissingEnvError) as exc:
-        env_map(shared)
-    assert exc.value.missing == ["MAAS_BASE_URL", "MAAS_MODEL_ID"]
+    assert env_map["BASE_URL"] == "https://maas-gateway/v1"
+    assert env_map["MODEL_ID"] == "publishers/ns/models/qwen"
+    assert env_map["VECTOR_STORE_PROVIDER"] == "pgvector"
+    assert env_map["POSTGRES_HOST"] == "postgres.ci-testing.svc.cluster.local"
 
 
 def test_empty_alias_does_not_fall_back_to_the_shared_endpoint() -> None:

@@ -7,7 +7,7 @@ CONTAINER_CLI  := $(shell command -v podman 2>/dev/null || command -v docker 2>/
 MODEL          ?= llama3.1:8b
 OLLAMA_EMBEDDING_MODEL ?= embeddinggemma:latest
 
-.PHONY: init re-init env ollama ogx-server run-app run-app-fresh run-cli load-docs build push build-openshift deploy undeploy test test-integration eval dry-run setup-gateway teardown-gateway build-openshell create-sandbox wait-sandbox setup-egress load-docs-sandbox start-agent deploy-openshell undeploy-openshell playground-sandbox help
+.PHONY: init re-init env ollama run-app run-app-fresh run-cli load-docs build push build-openshift deploy undeploy test test-integration eval dry-run setup-gateway teardown-gateway build-openshell create-sandbox wait-sandbox setup-egress load-docs-sandbox start-agent deploy-openshell undeploy-openshell playground-sandbox help
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-14s %s\n", $$1, $$2}'
@@ -28,7 +28,7 @@ env: ## Create venv, load .env, and install dependencies
 	  echo "" && \
 	  echo "Done. Next steps:" && \
 	  echo "  make ollama        # install Ollama and pull models" && \
-	  echo "  make ogx-server    # start OGX server"
+	  echo "Done. Run 'make run-app' to start the agent."
 
 ollama: ## Install Ollama, start it, and pull models
 	@source .venv/bin/activate && set -a && source .env && set +a && \
@@ -57,17 +57,8 @@ ollama: ## Install Ollama, start it, and pull models
 	  echo "==> Pulling embedding model ($(OLLAMA_EMBEDDING_MODEL))..." && \
 	  ollama pull $(OLLAMA_EMBEDDING_MODEL) && \
 	  echo "" && \
-	  echo "Done. Run 'make ogx-server' to start the OGX server."
+	  echo "Done. Run 'make run-app' to start the agent."
 
-ogx-server: ## Install OGX and start OGX server
-	@source .venv/bin/activate && set -a && source .env && set +a && \
-	  echo "==> Installing OGX..." && \
-	  uv pip install "ogx[starter]==1.1.0" "ogx-api==1.1.0" ollama "pymilvus==2.6.9" "milvus-lite>=2.5.1" "setuptools>=80.9.0,<82.0.0" && \
-	  mkdir -p ../../../../milvus_data && \
-	  echo "==> Killing any existing process on port 8321..." && \
-	  lsof -ti:8321 | xargs kill -9 2>/dev/null; true && \
-	  echo "==> Starting OGX server on port 8321..." && \
-	  ogx run ../../../../run_ogx_server.yaml
 
 run-app: ## Run agent locally with hot-reload
 	@source .venv/bin/activate && set -a && source .env && set +a && \
@@ -164,8 +155,14 @@ deploy: _check-env ## Deploy to OpenShift/K8s via Helm
 	    $${AUTH_ALLOWLIST_ARGS} \
 	    $${EMBEDDING_MODEL:+--set env.EMBEDDING_MODEL="$${EMBEDDING_MODEL}"} \
 	    $${EMBEDDING_DIMENSION:+--set env.EMBEDDING_DIMENSION="$${EMBEDDING_DIMENSION}"} \
-	    $${VECTOR_STORE_ID:+--set env.VECTOR_STORE_ID="$${VECTOR_STORE_ID}"} \
 	    $${VECTOR_STORE_PROVIDER:+--set env.VECTOR_STORE_PROVIDER="$${VECTOR_STORE_PROVIDER}"} \
+	    $${VECTOR_STORE_COLLECTION:+--set env.VECTOR_STORE_COLLECTION="$${VECTOR_STORE_COLLECTION}"} \
+	    $${VECTOR_STORE_PATH:+--set env.VECTOR_STORE_PATH="$${VECTOR_STORE_PATH}"} \
+	    $${POSTGRES_HOST:+--set env.POSTGRES_HOST="$${POSTGRES_HOST}"} \
+	    $${POSTGRES_PORT:+--set env.POSTGRES_PORT="$${POSTGRES_PORT}"} \
+	    $${POSTGRES_DB:+--set env.POSTGRES_DB="$${POSTGRES_DB}"} \
+	    $${POSTGRES_USER:+--set env.POSTGRES_USER="$${POSTGRES_USER}"} \
+	    $${POSTGRES_PASSWORD:+--set secrets.postgresPassword="$${POSTGRES_PASSWORD}"} \
 	    $${MLFLOW_TRACKING_URI:+--set env.MLFLOW_TRACKING_URI="$${MLFLOW_TRACKING_URI}"} \
 	    $${MLFLOW_EXPERIMENT_NAME:+--set env.MLFLOW_EXPERIMENT_NAME="$${MLFLOW_EXPERIMENT_NAME}"} \
 	    $${MLFLOW_TRACKING_INSECURE_TLS:+--set env.MLFLOW_TRACKING_INSECURE_TLS="$${MLFLOW_TRACKING_INSECURE_TLS}"} \
@@ -211,8 +208,14 @@ dry-run: _check-env ## Render Helm templates without deploying
 	    $${AUTH_ALLOWLIST_ARGS} \
 	    $${EMBEDDING_MODEL:+--set env.EMBEDDING_MODEL="$${EMBEDDING_MODEL}"} \
 	    $${EMBEDDING_DIMENSION:+--set env.EMBEDDING_DIMENSION="$${EMBEDDING_DIMENSION}"} \
-	    $${VECTOR_STORE_ID:+--set env.VECTOR_STORE_ID="$${VECTOR_STORE_ID}"} \
 	    $${VECTOR_STORE_PROVIDER:+--set env.VECTOR_STORE_PROVIDER="$${VECTOR_STORE_PROVIDER}"} \
+	    $${VECTOR_STORE_COLLECTION:+--set env.VECTOR_STORE_COLLECTION="$${VECTOR_STORE_COLLECTION}"} \
+	    $${VECTOR_STORE_PATH:+--set env.VECTOR_STORE_PATH="$${VECTOR_STORE_PATH}"} \
+	    $${POSTGRES_HOST:+--set env.POSTGRES_HOST="$${POSTGRES_HOST}"} \
+	    $${POSTGRES_PORT:+--set env.POSTGRES_PORT="$${POSTGRES_PORT}"} \
+	    $${POSTGRES_DB:+--set env.POSTGRES_DB="$${POSTGRES_DB}"} \
+	    $${POSTGRES_USER:+--set env.POSTGRES_USER="$${POSTGRES_USER}"} \
+	    $${POSTGRES_PASSWORD:+--set secrets.postgresPassword="REDACTED"} \
 	    $${MLFLOW_TRACKING_URI:+--set env.MLFLOW_TRACKING_URI="$${MLFLOW_TRACKING_URI}"} \
 	    $${MLFLOW_TRACKING_TOKEN:+--set secrets.mlflowTrackingToken="REDACTED"} \
 	    $${MLFLOW_EXPERIMENT_NAME:+--set env.MLFLOW_EXPERIMENT_NAME="$${MLFLOW_EXPERIMENT_NAME}"} \
@@ -352,19 +355,19 @@ wait-sandbox: ## Poll until sandbox phase is Ready (max 150s)
 	  done; \
 	  echo "ERROR: sandbox not ready after 150s"; exit 1
 
-setup-egress: ## Resolve python binary and add OGX + K8s API egress policies
+setup-egress: ## Resolve python binary and add LLM-endpoint + K8s API egress policies
 	@$(_openshell-env) && \
 	  echo "==> Resolving python path..." && \
 	  PYTHON_BIN=$$(openshell sandbox exec -n "$$SANDBOX" -- readlink -f /sandbox/.venv/bin/python3 2>&1 | grep -v WARN | tail -1) && \
 	  echo "    $$PYTHON_BIN" && \
-	  echo "==> Adding egress policy for OGX..." && \
-	  OGX_HOST=$$(echo "$$BASE_URL" | sed -E 's|^https?://||;s|/.*||') && \
-	  openshell policy update "$$SANDBOX" --add-endpoint "$$OGX_HOST:443" --binary "$$PYTHON_BIN" --wait && \
+	  echo "==> Adding egress policy for the LLM/embeddings endpoint..." && \
+	  LLM_HOST=$$(echo "$$BASE_URL" | sed -E 's|^https?://||;s|/.*||') && \
+	  openshell policy update "$$SANDBOX" --add-endpoint "$$LLM_HOST:443" --binary "$$PYTHON_BIN" --wait && \
 	  echo "==> Adding egress policy for K8s API (TokenReview)..." && \
 	  K8S_API_HOST=$$(oc whoami --show-server | sed -E 's|^https?://||;s|/.*||') && \
 	  openshell policy update "$$SANDBOX" --add-endpoint "$$K8S_API_HOST" --binary "$$PYTHON_BIN" --wait
 
-load-docs-sandbox: ## Load documents into vector store inside sandbox, update VECTOR_STORE_ID in .env
+load-docs-sandbox: ## Load documents into the sandbox vector store
 	@$(_openshell-env) && \
 	  echo "==> Loading documents..." && \
 	  DOC_OUTPUT=$$(openshell sandbox exec -n "$$SANDBOX" \
@@ -372,20 +375,15 @@ load-docs-sandbox: ## Load documents into vector store inside sandbox, update VE
 	    --env "EMBEDDING_MODEL=$$EMBEDDING_MODEL" \
 	    --env "EMBEDDING_DIMENSION=$${EMBEDDING_DIMENSION:-1024}" \
 	    --env "VECTOR_STORE_PROVIDER=$$VECTOR_STORE_PROVIDER" \
+	    --env "VECTOR_STORE_COLLECTION=$${VECTOR_STORE_COLLECTION:-agentic_rag}" \
 	    --env "API_KEY=$$API_KEY" \
 	    --env "DOCS_TO_LOAD=/sandbox/data/sample_knowledge.txt" \
 	    --workdir /sandbox \
 	    -- python3 data/load_documents.py 2>&1) && \
-	  echo "$$DOC_OUTPUT" && \
-	  VSID=$$(echo "$$DOC_OUTPUT" | grep -oE 'vs_[a-zA-Z0-9_-]+' | tail -1) && \
-	  if [ -z "$$VSID" ]; then echo "ERROR: failed to extract VECTOR_STORE_ID"; exit 1; fi && \
-	  sed -i.bak "s|^VECTOR_STORE_ID=.*|VECTOR_STORE_ID=$$VSID|" .env && rm -f .env.bak && \
-	  echo "    Vector store: $$VSID (updated in .env)"
+	  echo "$$DOC_OUTPUT"
 
 start-agent: ## Start uvicorn inside sandbox, expose service URL and create Route
 	@$(_openshell-env) && \
-	  if [ -z "$$VECTOR_STORE_ID" ]; then echo "ERROR: No VECTOR_STORE_ID in .env. Run 'make load-docs-sandbox' first or set it manually."; exit 1; fi && \
-	  VSID="$$VECTOR_STORE_ID" && \
 	  echo "==> Creating agent-client ServiceAccount and token..." && \
 	  oc create sa agent-client 2>/dev/null || true && \
 	  CLIENT_TOKEN=$$(oc create token agent-client --duration=168h) && \
@@ -395,9 +393,8 @@ start-agent: ## Start uvicorn inside sandbox, expose service URL and create Rout
 	  K8S_API_URL=$$(oc whoami --show-server) && \
 	  K8S_REVIEWER_TOKEN=$$(oc create token openshell-sandbox -n openshell --duration=168h) && \
 	  ALLOWED_SA_USERNAME="system:serviceaccount:$$NS:agent-client" && \
-	  echo "==> Starting agent (VECTOR_STORE_ID=$$VSID)..." && \
+	  echo "==> Starting agent..." && \
 	  (openshell sandbox exec -n "$$SANDBOX" \
-	    --env "VECTOR_STORE_ID=$$VSID" \
 	    --env "K8S_API_URL=$$K8S_API_URL" \
 	    --env "K8S_REVIEWER_TOKEN=$$K8S_REVIEWER_TOKEN" \
 	    --env "ALLOWED_SA_USERNAME=$$ALLOWED_SA_USERNAME" \

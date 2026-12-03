@@ -151,6 +151,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     if base_url and not base_url.endswith("/v1"):
         base_url = base_url.rstrip("/") + "/v1"
 
+    if getenv("AUTO_SEED", "true").strip().lower() != "false":
+        try:
+            from data.load_documents import seed_vector_store
+
+            seed_vector_store()
+        except Exception as exc:
+            logger.warning("Vector store auto-seeding skipped: %s", exc)
+
     graph_closure = get_graph_closure(
         model_id=model_id,
         base_url=base_url,

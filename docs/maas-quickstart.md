@@ -104,12 +104,21 @@ This starts on `http://localhost:8000` with `POST /chat/completions` and `GET /h
 
 ## 3. Agentic RAG
 
-The agentic-rag kit additionally needs an embeddings model and a vector store
-server behind the same endpoint. The MaaS gateway does not currently serve
-the vector_io API this kit uses; migrating the kit is a follow-up to
-RHAI-57246, pending that platform capability. Until it lands, run this kit
-against a server that provides both inference and
-vector_io (see its README), or use its local llama-stack-based flow.
+The agentic-rag kit additionally needs an **embeddings model** behind the
+gateway and a **vector store**. Since its migration off OGX vector_io
+(RHAI-57246), retrieval is decoupled from the inference endpoint:
+
+- **LLM and embeddings** both come from the gateway — set `BASE_URL`,
+  `MODEL_ID`, and `EMBEDDING_MODEL` (an embeddings model ID from
+  `GET /v1/models`) with the same `API_KEY`.
+- **Vectors** live in a standalone backend selected by `VECTOR_STORE_PROVIDER`:
+  `milvus` (Milvus Lite database file, the local default) or `pgvector`
+  (a PostgreSQL database with the [pgvector](https://github.com/pgvector/pgvector)
+  extension, used for OpenShift deployments — set the `POSTGRES_*` variables).
+
+The deployed agent seeds its knowledge file into the vector store on startup
+when the collection is empty (`AUTO_SEED=true`). See the kit's README for the
+full configuration reference.
 
 ## API Key Expiry
 

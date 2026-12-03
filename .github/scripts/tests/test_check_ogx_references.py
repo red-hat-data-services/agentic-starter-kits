@@ -38,9 +38,7 @@ def test_showroom_is_a_violation() -> None:
 
 
 def test_allowlist_paths() -> None:
-    assert is_allowed("agents/langgraph/templates/agentic_rag/Makefile")
-    assert is_allowed("run_ogx_server.yaml")
-    assert is_allowed("docs/agentic-rag-openshell-sandbox.md")
     assert not is_allowed("agents/langgraph/templates/react_agent/README.md")
+    assert not is_allowed("agents/langgraph/templates/agentic_rag/Makefile")
     assert not is_allowed("docs/llm-d-deployment.md")
     assert not is_allowed(".github/workflows/quality-gates-pipeline.yml")

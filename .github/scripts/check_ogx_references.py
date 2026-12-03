@@ -7,8 +7,7 @@ OGX endpoint reference — an OGX docs URL, the OGX_* CI variables, the local
 OGX server flow, or the showroom quickstart.
 
 OGX may still be mentioned deliberately (historical notes, the internal
-backend, agentic_rag's local llama-stack flow pending its MaaS migration);
-those live in ALLOWED_PATHS.
+backend); those live in ALLOWED_PATHS.
 """
 
 from __future__ import annotations
@@ -32,14 +31,6 @@ PATTERNS: dict[str, re.Pattern[str]] = {
 
 # Deliberate OGX references, by path prefix (file or directory).
 ALLOWED_PATHS: tuple[str, ...] = (
-    # agentic_rag keeps its local llama-stack flow until its MaaS migration
-    # (a RHAI-57246 follow-up): the MaaS gateway does not serve vector_io,
-    # and the local server provides the vector_io API the kit needs.
-    "agents/langgraph/templates/agentic_rag/",
-    # Root config for that local flow.
-    "run_ogx_server.yaml",
-    # Historical/reference docs that deliberately describe the OGX era.
-    "docs/agentic-rag-openshell-sandbox.md",
     # This script and its tests.
     ".github/scripts/check_ogx_references.py",
     ".github/scripts/tests/test_check_ogx_references.py",
