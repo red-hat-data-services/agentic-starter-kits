@@ -47,7 +47,7 @@ ask your cluster operator which to use.
 > request returns HTTP 429. The limit lives under
 > `spec.modelRefs[*].tokenRateLimits` on the `MaaSSubscription` (per model ref,
 > not at the spec top level).
-
+>
 > **Note:** If your cluster uses self-signed certificates, you may need to add `-k` to the curl commands. Avoid `-k` in production -- configure curl to trust your cluster's CA instead.
 
 Verify connectivity by listing available models:
