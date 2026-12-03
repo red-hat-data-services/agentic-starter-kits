@@ -32,7 +32,8 @@ Supports Milvus Lite (local) and pgvector (OpenShift) as vector store backends.
 > **Note:** OGX's public endpoints were removed in RHOAI 3.6. The other LangGraph kits in this repo now talk
 > to Ollama directly for local development, but this kit needs a vector store (vector_io API) behind the same
 > endpoint, which the RHOAI MaaS gateway does not serve. Its local flow therefore keeps the local llama-stack
-> (OGX) server until its MaaS migration lands (tracked as P1-11 / RHAI-57246 follow-up).
+> (OGX) server until its MaaS migration lands (a follow-up to RHAI-57246; blocked on the gateway serving
+> vector_io).
 
 ### Initiating base
 

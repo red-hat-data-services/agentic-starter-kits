@@ -40,6 +40,14 @@ API_KEY=$(curl -sk -X POST \
 `<SUBSCRIPTION>` names a `MaaSSubscription` that caps the key's token budget —
 ask your cluster operator which to use.
 
+> **Note for CI / batch workloads:** the subscription's `tokenRateLimits` must
+> be set high enough for the workload. The default budgets are small — a
+> 10,000 tokens/minute cap is exhausted within seconds by the behavioral test
+> suite (a single tool-calling exchange costs ~1–2k tokens), after which every
+> request returns HTTP 429. The limit lives under
+> `spec.modelRefs[*].tokenRateLimits` on the `MaaSSubscription` (per model ref,
+> not at the spec top level).
+
 > **Note:** If your cluster uses self-signed certificates, you may need to add `-k` to the curl commands. Avoid `-k` in production -- configure curl to trust your cluster's CA instead.
 
 Verify connectivity by listing available models:
@@ -107,3 +115,31 @@ vector_io (see its README), or use its local llama-stack-based flow.
 MaaS API keys expire after the `expiresIn` you chose at creation (24h in the
 example above). To refresh, re-run the key-creation command from step 1 and
 update the `API_KEY` value in your `.env` file.
+
+### CI key rotation (maintainers)
+
+The GitHub workflows authenticate to the MaaS gateway with a repo-level key
+(`API_KEY` variable + `OPENAI_API_KEY` secret, consumed by `eval-gating.yml`).
+MaaS keys have a maximum lifetime of 30 days, and maas-api exposes no
+key-list or key-delete endpoints — expired keys cannot be found or cleaned
+up, only replaced. Rotation is therefore manual and needs a reminder:
+
+```bash
+# 1. Mint a fresh 30-day key on the CI cluster
+GATEWAY_HOST=$(oc get route maas-default-gateway -n openshift-ingress \
+  -o jsonpath='{.spec.host}')
+curl -s -X POST \
+  -H "Authorization: Bearer $(oc whoami -t)" \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"ci-qg7","expiresIn":"720h","subscription":"<CI_SUBSCRIPTION>"}' \
+  "https://${GATEWAY_HOST}/maas-api/v1/api-keys" | jq -r .key
+
+# 2. Update the repo (from an agentic-starter-kits checkout)
+gh variable set API_KEY --body "<new key>"
+gh secret  set OPENAI_API_KEY --body "<new key>"
+```
+
+If this step is skipped, CI fails closed: every gateway request starts
+returning 401 with no other symptom. Set a calendar reminder ~1 week before
+the current key's `expiresAt`. (If the key-creation call returns a transient
+404, retry it.)
