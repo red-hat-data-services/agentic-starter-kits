@@ -63,9 +63,9 @@ jobs:
     concurrency:
       group: cluster-btests-ci-testing
       cancel-in-progress: false
-    # 10 agents through a 4-wide build pool ≈ 3 waves × ~20 min/build-and-deploy,
-    # plus the btest run and teardown, plus headroom. Budget still sized for the
-    # pre-exclusion 11. Revisit with real numbers from the first full run.
+    # 11 agents through a 4-wide build pool ≈ 3 waves × ~20 min/build-and-deploy,
+    # plus the btest run and teardown, plus headroom. Revisit with real numbers
+    # from the first full run.
     timeout-minutes: 150
     permissions:
       contents: read
