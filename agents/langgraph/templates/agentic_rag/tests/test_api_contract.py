@@ -39,6 +39,23 @@ class TestEmptyMessagesValidation:
         assert len(req.messages) == 1
 
 
+def test_startup_fails_when_auto_seeding_fails(monkeypatch):
+    from main import app, lifespan
+
+    monkeypatch.setenv("AUTO_SEED", "true")
+
+    async def start():
+        async with lifespan(app):
+            pytest.fail("Startup must not succeed with failed auto-seeding")
+
+    with patch(
+        "data.load_documents.seed_vector_store",
+        side_effect=RuntimeError("database unreachable"),
+    ):
+        with pytest.raises(RuntimeError, match="database unreachable"):
+            asyncio.run(start())
+
+
 class TestExtractUsage:
     def test_returns_none_when_no_ai_messages(self):
         messages = [HumanMessage(content="hi")]

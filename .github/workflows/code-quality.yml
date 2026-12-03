@@ -49,6 +49,10 @@ jobs:
         with:
           version: 1.7.12
 
+      - name: OGX reference guard
+        # RHAI-57246: fail on re-introduced public OGX endpoint references
+        run: python .github/scripts/check_ogx_references.py
+
   link-check:
     runs-on: ubuntu-latest
     permissions:

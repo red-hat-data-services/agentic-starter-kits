@@ -25,7 +25,7 @@ parameters:
     # TODO: Pin to specific version tag once container image versioning is established
     value: "image-registry.openshift-image-registry.svc:5000/${NAMESPACE}/opencode-a2a:latest"
   - name: LLM_PROVIDER
-    description: "Provider name (vllm, ogx, openai, etc.) - defaults to vllm"
+    description: "Provider name (vllm, maas, openai, etc.) - defaults to vllm"
     value: "vllm"
   - name: LLM_API_BASE
     description: "LLM API endpoint (e.g., https://api.openai.com/v1)"

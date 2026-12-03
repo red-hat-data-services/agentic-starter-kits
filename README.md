@@ -28,7 +28,7 @@ Reusable starter kits for building new agents.
 | **CrewAI** | [WebSearch Agent](./agents/crewai/templates/websearch_agent/) | CrewAI-based agent with a web search tool to query the internet and answer user questions. |
 | **Vanilla Python** | [OpenAI Responses Agent](./agents/vanilla_python/templates/openai_responses_agent/) | Minimal agent with no framework: only the OpenAI Python client and an Action/Observation loop with tools. Use with OpenAI or any compatible API. |
 | **AutoGen** | [MCP Agent](./agents/autogen/templates/mcp_agent/) | AutoGen AssistantAgent with MCP tools over SSE (e.g. churn prediction, math tools), FastAPI `/chat/completions`. |
-| **Google ADK** | [ADK Agent](./agents/google/templates/adk/) | General-purpose agent using Google ADK 2.0 with LiteLLM to route inference through an OGX-compatible endpoint. |
+| **Google ADK** | [ADK Agent](./agents/google/templates/adk/) | General-purpose agent using Google ADK 2.0 with LiteLLM to route inference through an OpenAI-compatible endpoint. |
 | **Langflow** | [Simple Tool Calling Agent](./agents/langflow/templates/simple_tool_calling_agent/) | Tool-calling agent built with Langflow's visual flow builder. Calls external APIs as tools and reasons over results. Includes Langfuse v3 tracing. Runs locally via `podman-compose`. |
 | **A2A** | [LangGraph + CrewAI Agent](./agents/a2a/templates/langgraph_crewai_agent/) | Multi-agent system using the Agent-to-Agent (A2A) protocol. A LangGraph orchestrator delegates tasks to a CrewAI worker agent. Uses a dedicated Helm chart. |
 
@@ -47,7 +47,7 @@ Pre-built agents and tools deployed on OpenShift.
 
 | Framework | Agent | Description |
 |-----------|-------|-------------|
-| **Claude Code** | [Claude Code on OpenShift](./agents/claude-code/) | Deploy Claude Code on OpenShift with multiple backend options (Anthropic API, Vertex AI, vLLM, OGX). Includes deployment manifests and configuration guides. |
+| **Claude Code** | [Claude Code on OpenShift](./agents/claude-code/) | Deploy Claude Code on OpenShift with multiple backend options (Anthropic API, Vertex AI, vLLM, MaaS gateway). Includes deployment manifests and configuration guides. |
 | **OpenClaw** | [OpenClaw on OpenShift](./agents/openclaw/deployment/) | Deploy OpenClaw on OpenShift with vLLM model serving and token-based gateway auth (OAuth SSO available via the optional claw-installer path). Kustomize-based deployment using pre-built images. |
 | **Codex** | [Codex on OpenShift](./agents/codex/deployment/) | Run OpenAI Codex CLI inside an OpenShell sandbox on OpenShift. Containerfile-based deployment. |
 | **OpenCode** | [OpenCode on OpenShift](./agents/opencode/deployment/) | Run OpenCode inside an OpenShell sandbox on OpenShift. Containerfile-based deployment. |
@@ -69,7 +69,7 @@ Pick an agent from the table above, `cd` into its directory, and follow its READ
 
 Browse kits on the [starter kit homepage](https://red-hat-data-services.github.io/agentic-starter-kits/) (cards link back to each README).
 
-- **Local development** — run agents on your machine with Ollama or OGX for model serving. See the [Local Development](./docs/local-development.md) guide.
+- **Local development** — run agents on your machine with Ollama for model serving, or against a RHOAI MaaS gateway. See the [Local Development](./docs/local-development.md) guide.
 - **Production deployment** — containerized deployment on Red Hat OpenShift with Helm charts, monitoring, and production-grade scaling. See the [OpenShift Deployment](./docs/openshift-deployment.md) guide.
 
 ## Repository Structure
@@ -145,7 +145,8 @@ See `tests/behavioral/` for full details.
 
 ## Documentation
 
-- [Local Development](./docs/local-development.md) — Ollama + OGX setup
+- [Local Development](./docs/local-development.md) — Ollama setup + MaaS gateway
+- [MaaS Gateway Quickstart](./docs/maas-quickstart.md) — connect kits to RHOAI 3.6 models
 - [OpenShift Deployment](./docs/openshift-deployment.md) — Helm-based deployment guide
 - [Adding a New Agent](./docs/adding-a-new-agent.md) — How to contribute a new agent template
 - [Adding Behavioral Tests](./docs/adding-behavioral-tests.md) — How to add test coverage for an agent
@@ -159,7 +160,7 @@ This project has [Claude Code](https://code.claude.com/docs) skills that automat
 
 ## Additional Resources
 
-- **OGX Documentation**: <https://ogx-ai.github.io/docs>
+- **RHOAI MaaS guide**: <https://rh-aiservices-bu.github.io/rhoai-maas-guide/>
 - **Ollama Documentation**: <https://docs.ollama.com/>
 - **OpenShift Documentation**: <https://docs.openshift.com/>
 - **Kubernetes**: <https://kubernetes.io/docs/home/>

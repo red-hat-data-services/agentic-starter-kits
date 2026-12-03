@@ -11,7 +11,7 @@ Anthropic's Claude Code CLI running as a containerized coding agent. Provides AI
 | Anthropic API | Direct access via API key |
 | Google Vertex AI | GCP-managed Claude endpoints |
 | vLLM | Self-hosted OpenAI-compatible model serving |
-| vLLM via OGX | vLLM routed through an OGX gateway |
+| vLLM via MaaS gateway | vLLM routed through the RHOAI MaaS gateway |
 
 ## Key features
 

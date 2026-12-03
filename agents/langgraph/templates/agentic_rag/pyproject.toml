@@ -12,8 +12,8 @@ dependencies = [
     "langchain-openai>=1.1.10",
     "langchain-community>=0.4.1",
     "langchain-milvus==0.3.3",
+    "langchain-postgres>=0.0.19",
     "langgraph-prebuilt>=1.0.0",
-    "ogx-client>=1.1.0",
     "openai>=2.24.0",
     "pymilvus==2.6.9", # <-- 2.6.10 has a bug https://github.com/milvus-io/pymilvus/issues/3317
     "milvus-lite>=2.5.1",

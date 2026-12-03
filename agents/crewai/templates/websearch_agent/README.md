@@ -41,7 +41,7 @@ make init
 
 Edit `.env` with your configuration, then:
 
-See [Local Development](../../../../docs/local-development.md) for Ollama + OGX setup for local model serving.
+See [Local Development](../../../../docs/local-development.md) for Ollama setup for local model serving.
 
 ### Pointing to a remotely hosted model
 
@@ -54,8 +54,8 @@ MODEL_ID=llama-3.1-8b-instruct
 **Notes:**
 
 - `API_KEY` — your API key or contact your cluster administrator
-- `BASE_URL` — should end with `/v1`. For local OGX, use `http://localhost:8321/v1`
-- `MODEL_ID` — model identifier available on your endpoint. For local OGX, requires `ollama/` prefix (e.g., `ollama/Llama3.1:8B`)
+- `BASE_URL` — should end with `/v1`. For local development with Ollama, use `http://localhost:11434/v1`. For RHOAI, use the MaaS gateway route (`https://maas-default-gateway-openshift-ingress.apps.<cluster-domain>/v1`)
+- `MODEL_ID` — model identifier available on your endpoint. For local development with Ollama, use `llama3.1:8b`; for RHOAI, use the canonical model ID from `GET /v1/models` (e.g., `publishers/redhat-ods-applications/models/qwen/Qwen2.5-0.5B-Instruct`)
 
 ### Creating environment
 
@@ -73,15 +73,6 @@ The default model is `llama3.1:8b`. To use a different model, pass `MODEL=`:
 
 ```bash
 make ollama
-```
-
-### Run OGX server
-
-> **Keep this terminal open** – the server needs to keep running.
-> You should see output indicating the server started on `http://localhost:8321`.
-
-```bash
-make ogx-server
 ```
 
 ### Run the interactive web application
@@ -189,10 +180,12 @@ CONTAINER_IMAGE=quay.io/your-username/crewai-websearch-agent:latest
 **Notes:**
 
 - `API_KEY` - your API key or contact your cluster administrator
-- `BASE_URL` - should end with `/v1`. For local OGX, use `http://localhost:8321/v1`
+- `BASE_URL` - should end with `/v1`. For local development with Ollama, use `http://localhost:11434/v1`.
+  For RHOAI, use the MaaS gateway route (`https://maas-default-gateway-openshift-ingress.apps.<cluster-domain>/v1`)
 - `MODEL_ID` - model identifier available on your endpoint
-  - **Local OGX:** requires `ollama/` prefix (e.g., `ollama/Llama3.1:8B`)
-  - **Cluster deployment:** discover available models via `curl $BASE_URL/models` or check your model serving dashboard
+  - **Local development (Ollama):** `llama3.1:8b`
+  - **Cluster deployment (RHOAI MaaS gateway):** use the canonical model ID from `GET /v1/models`, e.g.
+    `publishers/redhat-ods-applications/models/qwen/Qwen2.5-0.5B-Instruct`
 - `CONTAINER_IMAGE` – full image path where the agent container will be pushed and pulled from. The image is built
   locally, pushed to this registry, and then deployed to OpenShift.
 

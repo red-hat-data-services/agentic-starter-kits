@@ -9,7 +9,7 @@ Open-source AI assistant built on [OpenClaw](https://github.com/openclaw/opencla
 | Backend | Description |
 |---------|-------------|
 | vLLM | Self-hosted OpenAI-compatible model serving |
-| vLLM via OGX | vLLM routed through an OGX gateway |
+| vLLM via MaaS gateway | vLLM routed through the RHOAI MaaS gateway |
 
 ## Key features
 

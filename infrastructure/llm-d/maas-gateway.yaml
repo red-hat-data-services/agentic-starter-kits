@@ -44,10 +44,16 @@ spec:
         namespaces:
           from: Selector
           selector:
-            matchExpressions:
-              - key: kubernetes.io/metadata.name
-                operator: In
-                values: [openshift-ingress, redhat-ods-applications]
+            # Label-based allowlist (the MaaS default). maas-controller
+            # creates the maas-api-route in redhat-ai-gateway-infra, which a
+            # name-based allowlist of [openshift-ingress,
+            # redhat-ods-applications] silently rejects -- POST
+            # /maas-api/v1/api-keys then 404s. Namespace labels come from
+            # the MaaS enablement flow (redhat-ai-gateway-infra,
+            # redhat-ods-applications, openshift-ingress carry it); any
+            # namespace needing gateway access must be labeled too.
+            matchLabels:
+              maas.opendatahub.io/gateway-access: "true"
 ---
 apiVersion: v1
 kind: ConfigMap

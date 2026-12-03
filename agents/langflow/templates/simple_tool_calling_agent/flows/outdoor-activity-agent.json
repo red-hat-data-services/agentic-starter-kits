@@ -2188,7 +2188,7 @@
                 "trace_as_metadata": true,
                 "track_in_telemetry": false,
                 "type": "str",
-                "value": "http://host.containers.internal:8321/v1"
+                "value": "http://host.containers.internal:11434/v1"
               },
               "api_key": {
                 "_input_type": "SecretStrInput",

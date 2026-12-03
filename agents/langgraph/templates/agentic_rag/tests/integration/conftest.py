@@ -19,7 +19,7 @@ logger = logging.getLogger(__name__)
 INTERNAL_REGISTRY = "image-registry.openshift-image-registry.svc:5000"
 
 # Optional per agent.yaml but required here to ensure RAG-capable deployment.
-_REQUIRED_ENV = ("BASE_URL", "MODEL_ID", "EMBEDDING_MODEL", "VECTOR_STORE_ID")
+_REQUIRED_ENV = ("BASE_URL", "MODEL_ID", "EMBEDDING_MODEL")
 
 
 @pytest.fixture(scope="module")
@@ -55,8 +55,8 @@ def _write_env_file(agent_dir, container_image):
         f"CONTAINER_IMAGE={container_image}\n"
         f"EMBEDDING_MODEL={os.environ['EMBEDDING_MODEL']}\n"
         f"EMBEDDING_DIMENSION={embedding_dim}\n"
-        f"VECTOR_STORE_ID={os.environ['VECTOR_STORE_ID']}\n"
         f"VECTOR_STORE_PROVIDER={os.environ.get('VECTOR_STORE_PROVIDER', 'milvus')}\n"
+        f"VECTOR_STORE_COLLECTION={os.environ.get('VECTOR_STORE_COLLECTION', 'agentic_rag')}\n"
     )
     return env_path
 

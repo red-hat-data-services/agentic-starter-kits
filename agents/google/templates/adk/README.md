@@ -11,7 +11,8 @@
 ## What this agent does
 
 General-purpose agent using Google Agent Development Kit (ADK) 2.0 with a web search tool. It uses the LiteLLM model
-connector to route inference through a OGX server's OpenAI-compatible API endpoint.
+connector to route inference through any OpenAI-compatible API endpoint (Ollama locally, or the RHOAI MaaS gateway
+on the cluster).
 
 ---
 
@@ -57,15 +58,6 @@ The default model is `llama3.1:8b`. To use a different model, pass `MODEL=`:
 make ollama
 ```
 
-### Run OGX server
-
-> **Keep this terminal open** – the server needs to keep running.
-> You should see output indicating the server started on `http://localhost:8321`.
-
-```bash
-make ogx-server
-```
-
 ### Run the interactive web application
 
 > **Keep this terminal open** – the app needs to keep running.
@@ -108,10 +100,12 @@ CONTAINER_IMAGE = quay.io/your-username/google-adk-agent:latest
 **Notes:**
 
 - `API_KEY` - your API key or contact your cluster administrator
-- `BASE_URL` - should end with `/v1`. For local OGX, use `http://localhost:8321/v1`
+- `BASE_URL` - should end with `/v1`. For local development with Ollama, use `http://localhost:11434/v1`.
+  For RHOAI, use the MaaS gateway route (`https://maas-default-gateway-openshift-ingress.apps.<cluster-domain>/v1`)
 - `MODEL_ID` - model identifier available on your endpoint
-  - **Local OGX:** requires `ollama/` prefix (e.g., `ollama/Llama3.1:8B`)
-  - **Cluster deployment:** discover available models via `curl $BASE_URL/models` or check your model serving dashboard
+  - **Local development (Ollama via LiteLLM's OpenAI connector):** use the model name pulled by Ollama (e.g., `llama3.1:8b`), without an `ollama/` prefix
+  - **Cluster deployment (RHOAI MaaS gateway):** use the canonical model ID from `GET /v1/models`, e.g.
+    `publishers/redhat-ods-applications/models/qwen/Qwen2.5-0.5B-Instruct`
 - `CONTAINER_IMAGE` – full image path where the agent container will be pushed and pulled from. The image is built
   locally, pushed to this registry, and then deployed to OpenShift.
 
@@ -271,11 +265,11 @@ curl http://localhost:8000/health
 This agent combines three key components:
 
 1. **Google ADK 2.0 LlmAgent**: Manages the agent loop (reason, call tools, observe, answer)
-2. **LiteLLM Model Connector**: Routes LLM calls to any OpenAI-compatible API (OGX)
+2. **LiteLLM Model Connector**: Routes LLM calls to any OpenAI-compatible API (Ollama, RHOAI MaaS gateway)
 3. **InMemoryRunner**: Handles session management and agent execution
 
 ```text
-User Input -> ADK LlmAgent -> LiteLLM -> OGX (OpenAI API)
+User Input -> ADK LlmAgent -> LiteLLM -> LLM API (OpenAI-compatible)
                  |                           |
                  v                           v
             Tool Calls              LLM Inference
@@ -295,8 +289,8 @@ User Input -> ADK LlmAgent -> LiteLLM -> OGX (OpenAI API)
 
 | Variable          | Description        | Example                                               |
 |-------------------|--------------------|-------------------------------------------------------|
-| `BASE_URL`        | LLM API endpoint   | `http://localhost:8321/v1`                            |
-| `MODEL_ID`        | Model identifier   | `ollama/Llama3.1:8B`                                  |
+| `BASE_URL`        | LLM API endpoint   | `http://localhost:11434/v1`                           |
+| `MODEL_ID`        | Model identifier   | `llama3.1:8b`                                         |
 | `API_KEY`         | API authentication | `not-needed-for-local-development` (local) or API key |
 | `CONTAINER_IMAGE` | Container registry | `quay.io/user/google-adk-agent:latest`                |
 
@@ -334,7 +328,7 @@ TOOLS = [dummy_web_search, my_custom_tool]
 **Tool calls returned as plain text instead of function calls**
 
 - This can happen with smaller models (e.g., `llama3.2:3b`). Try a larger model or ensure
-  the model supports function calling through OGX.
+  the model supports function calling on your endpoint.
 
 **LiteLLM debug mode**
 
@@ -349,7 +343,7 @@ TOOLS = [dummy_web_search, my_custom_tool]
 
 - **Google ADK 2.0 Documentation**: <https://adk.dev/2.0/>
 - **LiteLLM Documentation**: <https://docs.litellm.ai/>
-- **OGX Documentation**: <https://ogx-ai.github.io/docs>
+- **RHOAI MaaS guide**: <https://rh-aiservices-bu.github.io/rhoai-maas-guide/>
 - **Ollama Documentation**: <https://docs.ollama.com>
 
 ---

@@ -44,7 +44,7 @@ EXPOSE 8080
 ENV PORT=8080
 ENV HOME=/opt/app-root
 ENV PYTHONPATH=/opt/app-root/src/agents/langgraph/templates/agentic_rag
-ENV VECTOR_STORE_PATH=/opt/app-root/src/agents/langgraph/templates/agentic_rag/data/vector_store
+ENV VECTOR_STORE_PATH=/opt/app-root/src/agents/langgraph/templates/agentic_rag/data/milvus_lite.db
 
 # Run the application — reads PORT at runtime
 CMD ["sh", "-c", "uvicorn main:app --host 0.0.0.0 --port ${PORT}"]

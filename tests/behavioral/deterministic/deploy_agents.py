@@ -72,11 +72,6 @@ EXCLUDED_AGENTS = (
     # bypass the proxy and green the gate against an *unguarded* agent -- silent,
     # so it gets its own ticket rather than a rushed special case.
     "langgraph/examples/guardrailed_agent",
-    # RHAIENG-7095: the OGX llama-stack has no vector stores, so VECTOR_STORE_ID is
-    # stale and retrieval fails with `Vector_store '...' not found`. Cluster data,
-    # not code -- the ENV_SOURCE_ALIASES entry below stays, ready for the store's
-    # return.
-    "langgraph/templates/agentic_rag",
 )
 
 FLOW_IMPORT = "flow-import"
@@ -108,14 +103,6 @@ ENV_SOURCE_ALIASES: dict[str, dict[str, str]] = {
         "API_KEY": "OPENAI_API_KEY",
         "BASE_URL": "OPENAI_BASE_URL",
         "MODEL_ID": "OPENAI_MODEL_ID",
-    },
-    # Talks to the llama-stack/OGX endpoint that also serves its vector store,
-    # not the plain vLLM service. With the shared BASE_URL its retrieval calls
-    # 404 on /v1/vector-io/query and every retrieval btest fails at request time
-    # -- the deploy gates pass, because /health does not touch the vector store.
-    "langgraph/templates/agentic_rag": {
-        "BASE_URL": "OGX_BASE_URL",
-        "MODEL_ID": "OGX_MODEL_ID",
     },
 }
 

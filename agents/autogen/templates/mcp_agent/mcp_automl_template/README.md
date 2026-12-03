@@ -52,7 +52,7 @@ mcp_automl_template/
 
 - Python 3.12+
 - For deployment tools: an HTTP endpoint (e.g. AutoML deployment) and its URL (plus a Bearer token if the endpoint requires one)
-- For the demo client: an LLM (Ollama, OpenAI, or OGX)
+- For the demo client: an LLM (Ollama, OpenAI, or the RHOAI MaaS gateway)
 
 ## Setup
 

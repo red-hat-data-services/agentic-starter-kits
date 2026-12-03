@@ -1,6 +1,6 @@
 # vLLM Standalone Infrastructure
 
-Deploy vLLM standalone on OpenShift for use with Claude Code (no OGX, no llm-d). This is the simplest architecture: a single vLLM pod serving the Anthropic Messages API directly.
+Deploy vLLM standalone on OpenShift for use with Claude Code (no MaaS gateway, no llm-d). This is the simplest architecture: a single vLLM pod serving the Anthropic Messages API directly.
 
 For connecting Claude Code to this vLLM server, see the [Claude Code deployment guide](../README.md) (Option C: vLLM Direct).
 

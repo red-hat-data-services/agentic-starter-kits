@@ -15,7 +15,7 @@ def test_without_slack_posting_clears_webhook_only():
         slack_webhook_url="https://hooks.slack.com/services/test",
         github_token="ghp_test",
         model_id="test-model",
-        base_url="http://localhost:8321/v1",
+        base_url="http://localhost:11434/v1",
         api_key="test-key",
         workflow_file="agent-deployment-test.yaml",
     )

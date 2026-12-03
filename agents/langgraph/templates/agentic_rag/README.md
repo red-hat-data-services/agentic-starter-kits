@@ -11,8 +11,9 @@
 ## What this agent does
 
 RAG (Retrieval-Augmented Generation) agent that indexes documents in a vector store and retrieves relevant
-chunks to augment the LLM's answers with your own data. Built with LangGraph, LangChain, and OGX.
-Supports Milvus Lite (local) and pgvector (OpenShift) as vector store backends.
+chunks to augment the LLM's answers with your own data. Built with LangGraph and LangChain.
+Supports Milvus Lite (local) and pgvector (OpenShift) as vector store backends; inference and embeddings
+come from any OpenAI-compatible endpoint (Ollama locally, the RHOAI MaaS gateway on OpenShift).
 
 ---
 
@@ -28,6 +29,11 @@ Supports Milvus Lite (local) and pgvector (OpenShift) as vector store backends.
   or [Git Bash](https://git-scm.com/install/)
 
 ## Local Development
+
+> **Note:** OGX's public endpoints were removed in RHOAI 3.6. This kit now talks to Ollama directly for
+> both the LLM and embeddings, and stores vectors in a local Milvus Lite database file — no OGX/llama-stack
+> server is needed. On OpenShift it uses the MaaS gateway (LLM + embeddings) and pgvector (see
+> [Deploying to OpenShift](#deploying-to-openshift)).
 
 ### Initiating base
 
@@ -99,22 +105,24 @@ MLFLOW_WORKSPACE="default"
 In addition to the model configuration, this agent requires RAG-specific settings in your `.env` file:
 
 ```ini
-EMBEDDING_MODEL=ollama/embeddinggemma:latest
+EMBEDDING_MODEL=embeddinggemma:latest
 EMBEDDING_DIMENSION=768
-VECTOR_STORE_ID=
 VECTOR_STORE_PROVIDER=milvus
-VECTOR_STORE_PATH=/absolute/path/to/milvus_data/milvus_lite.db
+VECTOR_STORE_PATH=./data/milvus_lite.db
+VECTOR_STORE_COLLECTION=agentic_rag
 DOCS_TO_LOAD=./data/sample_knowledge.txt
+AUTO_SEED=true
 ```
 
 **Notes:**
 
-- `EMBEDDING_MODEL` - Model used for generating document embeddings. For local use with Ollama, pull the model first: `ollama pull embeddinggemma:latest`
+- `EMBEDDING_MODEL` - Model used for generating embeddings, served by the same endpoint as the LLM (`BASE_URL`). For local use with Ollama, pull the model first: `ollama pull embeddinggemma:latest`. For the MaaS gateway, use the canonical model ID from `GET /v1/models`.
 - `EMBEDDING_DIMENSION` - Dimension of the embedding vectors (default: `768`). Must match the embedding model's output dimension.
-- `VECTOR_STORE_ID` - Identifier for the vector store collection. If left empty, a new collection will be created when loading documents.
-- `VECTOR_STORE_PROVIDER` - Vector store backend: `milvus` for local development (default), `pgvector` for OpenShift deployments.
-- `VECTOR_STORE_PATH` - Absolute path where the Milvus Lite database will be stored. Not used when `VECTOR_STORE_PROVIDER=pgvector`.
+- `VECTOR_STORE_PROVIDER` - Vector store backend: `milvus` for local development (default, uses an embedded Milvus Lite database file), `pgvector` for OpenShift deployments (requires `POSTGRES_*` variables).
+- `VECTOR_STORE_PATH` - Path where the Milvus Lite database will be stored. Not used when `VECTOR_STORE_PROVIDER=pgvector`.
+- `VECTOR_STORE_COLLECTION` - Collection name in the vector store (default: `agentic_rag`). Shared by indexing and retrieval.
 - `DOCS_TO_LOAD` - Path to the text file containing documents to load into the vector store. A sample file is provided at `./data/sample_knowledge.txt`.
+- `AUTO_SEED` - When `true` (default), the agent indexes `DOCS_TO_LOAD` into the vector store on startup if the collection is empty.
 
 ### Setup Ollama
 
@@ -128,20 +136,11 @@ This also pulls the embedding model (`embeddinggemma:latest`) required for RAG.
 make ollama
 ```
 
-### Run OGX server
-
-> **Keep this terminal open** – the server needs to keep running.
-> You should see output indicating the server started on `http://localhost:8321`.
-
-```bash
-make ogx-server
-```
-
 ### Load documents into vector store
 
-Before running the agent, you need to load documents into the vector store.
-
-If you do not have a `VECTOR_STORE_ID`, you can create one by running the document loader:
+On startup the agent automatically indexes `DOCS_TO_LOAD` into the vector store
+when the collection is empty (`AUTO_SEED=true`), so this step is optional. To
+seed manually (or re-seed with `--replace`):
 
 ```bash
 make load-docs
@@ -152,9 +151,8 @@ This will:
 - Read documents from the file specified in `DOCS_TO_LOAD`
 - Split documents into chunks (512 characters with 128 overlap by default)
 - Generate embeddings using the model specified in `EMBEDDING_MODEL`
-- Create a new vector store (using `VECTOR_STORE_PROVIDER`, defaults to `milvus` for local)
-- Store chunks in the vector store
-- Automatically write the new `VECTOR_STORE_ID` back to your `.env` file
+- Store chunks in the collection named by `VECTOR_STORE_COLLECTION`
+  (using `VECTOR_STORE_PROVIDER`, defaults to `milvus` for local)
 
 ### Run the interactive web application
 
@@ -191,42 +189,53 @@ make init
 
 Edit `.env` with your model endpoint, RAG configuration, and container image.
 
-#### Using an OGX server on the cluster
+#### Using the RHOAI MaaS gateway (Praxis) on the cluster
 
-If an OGX server is already deployed on the cluster, use its external route URL so both LLM and vector store operations go through OGX:
+On RHOAI 3.6+, the platform's client-facing endpoint is the MaaS gateway. Use its external
+route URL for both the LLM and embeddings, and a PostgreSQL database with the
+[pgvector](https://github.com/pgvector/pgvector) extension for the vector store:
 
 ```ini
-API_KEY=not-needed
-BASE_URL=https://ogx-route-host/v1
-MODEL_ID=vllm/qwen2-5-7b-instruct
+API_KEY=sk-oai-... # MaaS API key
+BASE_URL=https://maas-default-gateway-openshift-ingress.apps.<cluster-domain>/v1
+MODEL_ID=publishers/<namespace>/models/<org>/<model>
 CONTAINER_IMAGE=quay.io/your-username/langgraph-agentic-rag:latest
 
 # RAG Configuration
-EMBEDDING_MODEL=sentence-transformers/nomic-ai/nomic-embed-text-v1.5
+EMBEDDING_MODEL=publishers/<namespace>/models/nomic-ai/nomic-embed-text-v1.5
 EMBEDDING_DIMENSION=768
-VECTOR_STORE_ID=
 VECTOR_STORE_PROVIDER=pgvector
+VECTOR_STORE_COLLECTION=agentic_rag
 DOCS_TO_LOAD=./data/sample_knowledge.txt
+
+# pgvector (VECTOR_STORE_PROVIDER=pgvector)
+POSTGRES_HOST=postgres.<namespace>.svc.cluster.local
+POSTGRES_PORT=5432
+POSTGRES_DB=<database>
+POSTGRES_USER=<user>
+POSTGRES_PASSWORD=<password>
 ```
 
-To discover the OGX route URL and available models on your cluster:
+To discover the gateway URL, available models, and an API key on your cluster:
 
 ```bash
-# Pick the OGX route you want to use
-oc get route -A | rg ogx
+# Gateway route URL
+oc get route maas-default-gateway -n openshift-ingress -o jsonpath='{.spec.host}'
 
-# Check available models
-curl -s https://<route-host>/v1/models | python3 -m json.tool
+# Check available models (chat and embeddings)
+curl -s https://<gateway-host>/v1/models -H "Authorization: Bearer $API_KEY" | python3 -m json.tool
 ```
+
+See [docs/maas-quickstart.md](../../../../docs/maas-quickstart.md) for the full MaaS
+workflow, including API-key creation.
 
 **Notes:**
 
-- `API_KEY` - your API key or contact your cluster administrator. Use `not-needed` for OGX servers that don't require auth.
-- `BASE_URL` - should end with `/v1`. For local OGX, use `http://localhost:8321/v1`. For OGX on the cluster, use the external route URL.
-- `MODEL_ID` - model identifier available on your endpoint
-  - **Local OGX:** requires `ollama/` prefix (e.g., `ollama/Llama3.1:8B`)
-  - **Cluster deployment:** discover available models via `curl $BASE_URL/models` (see example above) and use the exact value OGX returns, such as `vllm/qwen2-5-7b-instruct`
-- `VECTOR_STORE_PROVIDER` - vector store backend configured in your OGX server. Use `pgvector` or `milvus` depending on your OGX deployment.
+- `API_KEY` - a MaaS API key (`sk-oai-…`), issued via `POST /maas-api/v1/api-keys` with an OpenShift token.
+- `BASE_URL` - should end with `/v1`. For local development, use Ollama: `http://localhost:11434/v1`.
+- `MODEL_ID` / `EMBEDDING_MODEL` - canonical model IDs from `GET /v1/models` (the gateway serves both chat and embeddings models)
+- `EMBEDDING_MODEL` must be an *embeddings* model registered behind the gateway, and `EMBEDDING_DIMENSION` must match its output dimension.
+- `VECTOR_STORE_PROVIDER` - use `pgvector` on OpenShift (requires the `POSTGRES_*` variables and the pgvector extension enabled in the database).
 - `CONTAINER_IMAGE` -- full image path where the agent container will be pushed and pulled from. The image is built
   locally, pushed to this registry, and then deployed to OpenShift.
 
@@ -244,8 +253,11 @@ curl -s https://<route-host>/v1/models | python3 -m json.tool
 
 ### Loading Documents into the Vector Store (OpenShift)
 
-Before deploying the agent, load documents into the OGX vector store. Run the loader script
-locally, pointing it at the OGX server's external route (the same `BASE_URL` used in your `.env`):
+No manual step is required: with `AUTO_SEED=true` (the default) the deployed agent
+indexes `DOCS_TO_LOAD` into the pgvector collection on startup if it is empty. To
+seed manually — e.g. from a checkout with cluster network access to the database —
+run the loader script with the same `BASE_URL` and `POSTGRES_*` values used in your
+`.env`:
 
 ```bash
 uv run python data/load_documents.py
@@ -642,13 +654,13 @@ curl http://localhost:8000/health
 
 This agent implements a Retrieval-Augmented Generation (RAG) pattern:
 
-1. **Document Indexing**: Documents are loaded from a text file, split into chunks, and embedded using the configured embedding model. The embeddings are stored in a vector database via OGX (supports Milvus and pgvector backends, configurable via `VECTOR_STORE_PROVIDER`).
+1. **Document Indexing**: Documents are loaded from a text file, split into chunks, and embedded using the configured embedding model (served by the same endpoint as the LLM). The embeddings are stored in a vector database — Milvus Lite locally, pgvector on OpenShift (configurable via `VECTOR_STORE_PROVIDER`).
 
-2. **Query Processing**: When the user asks a question, the agent searches the vector store through OGX for the most relevant document chunks.
+2. **Query Processing**: When the user asks a question, the agent embeds the query and searches the vector store for the most relevant document chunks.
 
 3. **Augmented Generation**: The retrieved chunks are provided as context to the LLM, which generates an answer grounded in the relevant documents. This reduces hallucination and allows the model to answer questions about your specific data.
 
-The agent uses LangGraph to orchestrate the retrieval and generation steps, LangChain for the LLM integration, and OGX for vector store operations.
+The agent uses LangGraph to orchestrate the retrieval and generation steps, and LangChain for the LLM, embeddings, and vector store integrations.
 
 ## Behavioral Tests
 
@@ -675,6 +687,6 @@ See `tests/behavioral/` at the repo root for the shared test harness and thresho
 
 - [LangGraph Documentation](https://docs.langchain.com/oss/python/langgraph/overview)
 - [LangChain Documentation](https://docs.langchain.com/oss/python/langchain/overview)
-- [OGX Documentation](https://ogx-ai.github.io/docs)
+- [pgvector Documentation](https://github.com/pgvector/pgvector)
 - [Milvus Documentation](https://milvus.io/docs)
 - [Deploying in openShell sandbox](../../../../docs/agentic-rag-openshell-sandbox.md) — sandboxed deployment with egress control, auth, and interactive playground
