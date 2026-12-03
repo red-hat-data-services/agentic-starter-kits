@@ -302,7 +302,7 @@ Claude Code pod  ──HTTPS──>  MaaS gateway  ──▶  llm-d / vLLM serve
 
 Edit `deployment-maas-vllm.yaml`. Search for placeholder values and replace them:
 
-- `ANTHROPIC_BASE_URL`: The MaaS gateway URL (replace `YOUR-CLUSTER-DOMAIN`), for example `https://maas-default-gateway-openshift-ingress.apps.cluster.example.com/v1`
+- `ANTHROPIC_BASE_URL`: The MaaS gateway origin without `/v1` (replace `YOUR-CLUSTER-DOMAIN`), for example `https://maas-default-gateway-openshift-ingress.apps.cluster.example.com`. The Anthropic client appends `/v1/messages`
 - `ANTHROPIC_AUTH_TOKEN`: Your MaaS API key (replace `sk-oai-YOUR-MAAS-API-KEY`)
 
 Replace model IDs in the **ConfigMap** and the **Deployment** env vars. The MaaS gateway uses canonical `publishers/<publisher>/models/<model>` IDs, so all model IDs must use the exact value returned by `GET /v1/models`, for example `publishers/redhat-ods-applications/models/qwen/Qwen2.5-0.5B-Instruct`. If the gateway serves only one model, use the same value everywhere. If it serves multiple models, you can assign different models to each role.

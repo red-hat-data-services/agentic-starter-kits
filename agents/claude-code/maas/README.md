@@ -30,7 +30,7 @@ oc get route maas-default-gateway -n openshift-ingress -o jsonpath='{.spec.host}
 ```bash
 GATEWAY_HOST=$(oc get route maas-default-gateway -n openshift-ingress -o jsonpath='{.spec.host}')
 
-curl -s -X POST "https://${GATEWAY_HOST}/maas-api/v1/api_keys" \
+curl -s -X POST "https://${GATEWAY_HOST}/maas-api/v1/api-keys" \
   -H "Authorization: Bearer $(oc whoami -t)" \
   -H "Content-Type: application/json" \
   -d '{"name": "claude-code"}'
@@ -42,12 +42,12 @@ The response contains the generated API key (`sk-oai-...`). Treat it like any ot
 
 ```bash
 oc set env deployment/claude-code \
-  ANTHROPIC_BASE_URL=https://<gateway-host>/v1 \
+  ANTHROPIC_BASE_URL=https://<gateway-host> \
   ANTHROPIC_AUTH_TOKEN=<sk-oai-... key> \
   CLAUDE_MODEL=publishers/<publisher>/models/<model>
 ```
 
-- `ANTHROPIC_BASE_URL`: the gateway route URL with the `/v1` path, for example `https://maas-default-gateway-openshift-ingress.apps.<cluster-domain>/v1`
+- `ANTHROPIC_BASE_URL`: the gateway origin without `/v1`, for example `https://maas-default-gateway-openshift-ingress.apps.<cluster-domain>`. The Anthropic client appends `/v1/messages`
 - `ANTHROPIC_AUTH_TOKEN`: the MaaS API key. Using `ANTHROPIC_AUTH_TOKEN` (instead of `ANTHROPIC_API_KEY`) skips the interactive wizard's key confirmation page
 - `CLAUDE_MODEL`: the canonical model ID in `publishers/<publisher>/models/<model>` form — use the exact `id` value returned by `GET /v1/models`, for example `publishers/redhat-ods-applications/models/qwen/Qwen2.5-0.5B-Instruct`
 

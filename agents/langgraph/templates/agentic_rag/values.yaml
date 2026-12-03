@@ -7,7 +7,7 @@ env:
   EMBEDDING_DIMENSION: "768"
   VECTOR_STORE_PROVIDER: "milvus"
   VECTOR_STORE_COLLECTION: "agentic_rag"
-  VECTOR_STORE_PATH: "/opt/app-root/src/data/vector_store"
+  VECTOR_STORE_PATH: "/opt/app-root/src/data/vector_store/milvus_lite.db"
 
 volumes:
   - name: vector-store

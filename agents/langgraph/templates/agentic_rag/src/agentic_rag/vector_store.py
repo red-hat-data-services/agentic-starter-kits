@@ -13,10 +13,11 @@ gateway does not serve that API.
 """
 
 from os import getenv
-from typing import Any
 
 from langchain_core.embeddings import Embeddings
+from langchain_core.vectorstores import VectorStore
 from langchain_openai import OpenAIEmbeddings
+from sqlalchemy import URL
 
 DEFAULT_COLLECTION = "agentic_rag"
 
@@ -49,16 +50,25 @@ def _pgvector_connection() -> str:
     user = getenv("POSTGRES_USER")
     password = getenv("POSTGRES_PASSWORD")
     database = getenv("POSTGRES_DB")
-    if not (host and user and database):
+    if not (host and user and password and database):
         raise ValueError(
             "pgvector requires POSTGRES_HOST, POSTGRES_USER, POSTGRES_PASSWORD"
             " and POSTGRES_DB to be set"
         )
     port = getenv("POSTGRES_PORT", "5432")
-    return f"postgresql+psycopg://{user}:{password}@{host}:{port}/{database}"
+    return URL.create(
+        "postgresql+psycopg",
+        username=user,
+        password=password,
+        host=host,
+        port=int(port),
+        database=database,
+    ).render_as_string(hide_password=False)
 
 
-def get_vector_store(embeddings: Embeddings | None = None) -> Any:
+def get_vector_store(
+    embeddings: Embeddings | None = None, *, drop_old: bool = False
+) -> VectorStore:
     """Return the configured vector store (pgvector or Milvus)."""
     if embeddings is None:
         embeddings = get_embeddings()
@@ -73,6 +83,7 @@ def get_vector_store(embeddings: Embeddings | None = None) -> Any:
             embeddings=embeddings,
             collection_name=collection,
             connection=_pgvector_connection(),
+            pre_delete_collection=drop_old,
         )
 
     if provider == "milvus":
@@ -81,6 +92,7 @@ def get_vector_store(embeddings: Embeddings | None = None) -> Any:
         return Milvus(
             embedding_function=embeddings,
             collection_name=collection,
+            drop_old=drop_old,
             connection_args={
                 "uri": getenv("VECTOR_STORE_PATH", "./data/milvus_lite.db")
             },

@@ -63,35 +63,24 @@ def seed_vector_store(docs_to_load: str | None = None, replace: bool = False) ->
 
     vector_store = get_vector_store()
 
-    # Emptiness check. Neither PGVector nor Milvus implements VectorStore.get(),
-    # so probe with a k=1 similarity search instead — backend-agnostic, and it
-    # doubles as an early validation of the embeddings endpoint. Any failure
-    # (collection missing, backend unreachable) is treated as "empty": seeding
-    # then either succeeds or surfaces the real error from add_texts.
-    has_existing = False
-    try:
-        has_existing = bool(vector_store.similarity_search(query="", k=1))
-    except Exception:
-        has_existing = False
-
-    if has_existing and not replace:
+    # Both backends return no hits for an empty store. A failed probe is not
+    # evidence of emptiness: let it fail rather than duplicate existing data.
+    if not replace and vector_store.similarity_search(
+        query="Check whether the collection contains documents.", k=1
+    ):
         print(
             "Vector store already has documents; skipping seeding (pass --replace to re-create)"
         )
         return 0
 
-    if has_existing and replace:
-        print("Re-creating collection (--replace)...")
-        try:
-            vector_store.delete_collection()
-            vector_store = get_vector_store()
-        except Exception as exc:  # pragma: no cover - backend-specific
-            print(f"delete_collection not supported ({exc}); adding anyway")
-
     chunks = chunk_documents(docs_to_load)
     if not chunks:
         print("No chunks to insert")
         return 0
+
+    if replace:
+        print("Re-creating collection (--replace)...")
+        vector_store = get_vector_store(drop_old=True)
 
     metadatas = [
         {"source": Path(docs_to_load).name, "chunk_index": i}

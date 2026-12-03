@@ -166,9 +166,9 @@ spec:
             #   oc get route maas-default-gateway -n openshift-ingress \
             #     -o jsonpath='{.spec.host}'
             - name: ANTHROPIC_BASE_URL
-              value: https://maas-default-gateway-openshift-ingress.apps.YOUR-CLUSTER-DOMAIN/v1
+              value: https://maas-default-gateway-openshift-ingress.apps.YOUR-CLUSTER-DOMAIN
             # MaaS API key (sk-oai-...) sent to the gateway as a Bearer token.
-            # Create one via POST /maas-api/v1/api_keys - see ../maas/README.md.
+            # Create one via POST /maas-api/v1/api-keys - see ../maas/README.md.
             # Using ANTHROPIC_AUTH_TOKEN (instead of ANTHROPIC_API_KEY) skips
             # the interactive wizard's key confirmation page.
             - name: ANTHROPIC_AUTH_TOKEN

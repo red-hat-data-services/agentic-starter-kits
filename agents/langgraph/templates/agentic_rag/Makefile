@@ -158,6 +158,8 @@ deploy: _check-env ## Deploy to OpenShift/K8s via Helm
 	    $${VECTOR_STORE_PROVIDER:+--set env.VECTOR_STORE_PROVIDER="$${VECTOR_STORE_PROVIDER}"} \
 	    $${VECTOR_STORE_COLLECTION:+--set env.VECTOR_STORE_COLLECTION="$${VECTOR_STORE_COLLECTION}"} \
 	    $${VECTOR_STORE_PATH:+--set env.VECTOR_STORE_PATH="$${VECTOR_STORE_PATH}"} \
+	    $${DOCS_TO_LOAD:+--set-string env.DOCS_TO_LOAD="$${DOCS_TO_LOAD}"} \
+	    $${AUTO_SEED:+--set-string env.AUTO_SEED="$${AUTO_SEED}"} \
 	    $${POSTGRES_HOST:+--set env.POSTGRES_HOST="$${POSTGRES_HOST}"} \
 	    $${POSTGRES_PORT:+--set env.POSTGRES_PORT="$${POSTGRES_PORT}"} \
 	    $${POSTGRES_DB:+--set env.POSTGRES_DB="$${POSTGRES_DB}"} \
@@ -211,6 +213,8 @@ dry-run: _check-env ## Render Helm templates without deploying
 	    $${VECTOR_STORE_PROVIDER:+--set env.VECTOR_STORE_PROVIDER="$${VECTOR_STORE_PROVIDER}"} \
 	    $${VECTOR_STORE_COLLECTION:+--set env.VECTOR_STORE_COLLECTION="$${VECTOR_STORE_COLLECTION}"} \
 	    $${VECTOR_STORE_PATH:+--set env.VECTOR_STORE_PATH="$${VECTOR_STORE_PATH}"} \
+	    $${DOCS_TO_LOAD:+--set-string env.DOCS_TO_LOAD="$${DOCS_TO_LOAD}"} \
+	    $${AUTO_SEED:+--set-string env.AUTO_SEED="$${AUTO_SEED}"} \
 	    $${POSTGRES_HOST:+--set env.POSTGRES_HOST="$${POSTGRES_HOST}"} \
 	    $${POSTGRES_PORT:+--set env.POSTGRES_PORT="$${POSTGRES_PORT}"} \
 	    $${POSTGRES_DB:+--set env.POSTGRES_DB="$${POSTGRES_DB}"} \

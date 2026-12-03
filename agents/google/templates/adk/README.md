@@ -103,7 +103,7 @@ CONTAINER_IMAGE = quay.io/your-username/google-adk-agent:latest
 - `BASE_URL` - should end with `/v1`. For local development with Ollama, use `http://localhost:11434/v1`.
   For RHOAI, use the MaaS gateway route (`https://maas-default-gateway-openshift-ingress.apps.<cluster-domain>/v1`)
 - `MODEL_ID` - model identifier available on your endpoint
-  - **Local development (Ollama via LiteLLM):** requires `ollama/` prefix (e.g., `ollama/llama3.1:8b`)
+  - **Local development (Ollama via LiteLLM's OpenAI connector):** use the model name pulled by Ollama (e.g., `llama3.1:8b`), without an `ollama/` prefix
   - **Cluster deployment (RHOAI MaaS gateway):** use the canonical model ID from `GET /v1/models`, e.g.
     `publishers/redhat-ods-applications/models/qwen/Qwen2.5-0.5B-Instruct`
 - `CONTAINER_IMAGE` – full image path where the agent container will be pushed and pulled from. The image is built
@@ -290,7 +290,7 @@ User Input -> ADK LlmAgent -> LiteLLM -> LLM API (OpenAI-compatible)
 | Variable          | Description        | Example                                               |
 |-------------------|--------------------|-------------------------------------------------------|
 | `BASE_URL`        | LLM API endpoint   | `http://localhost:11434/v1`                           |
-| `MODEL_ID`        | Model identifier   | `ollama/llama3.1:8b`                                  |
+| `MODEL_ID`        | Model identifier   | `llama3.1:8b`                                         |
 | `API_KEY`         | API authentication | `not-needed-for-local-development` (local) or API key |
 | `CONTAINER_IMAGE` | Container registry | `quay.io/user/google-adk-agent:latest`                |
 

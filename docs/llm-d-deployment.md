@@ -103,7 +103,7 @@ accepted:
 
 | Credential | Format | Obtained by | Use |
 |------------|--------|-------------|-----|
-| MaaS API key | `sk-oai-…` | `POST /maas-api/v1/api_keys` with an OpenShift token | API clients (kits, CI) — the canonical choice |
+| MaaS API key | `sk-oai-…` | `POST /maas-api/v1/api-keys` with an OpenShift token | API clients (kits, CI) — the canonical choice |
 | OpenShift token | OAuth bearer | `oc whoami -t` | cluster-admin/ops workflows |
 
 Requests without a credential get `401`; invalid keys get `401`/`403`. Keys are
@@ -312,7 +312,8 @@ API clients.
 ```bash
 curl -s $GW/chat/completions \
   -H "$AUTH" -H "Content-Type: application/json" \
-  -d '{"model":"$MODEL","messages":[{"role":"user","content":"Hello"}],"max_tokens":10}'
+  -d "$(jq -n --arg model "$MODEL" \
+    '{model:$model,messages:[{role:"user",content:"Hello"}],max_tokens:10}')"
 ```
 
 ### Completions and Responses API
@@ -323,7 +324,8 @@ by OpenAI SDKs) are routed the same way:
 ```bash
 curl -s $GW/responses \
   -H "$AUTH" -H "Content-Type: application/json" \
-  -d '{"model":"$MODEL","input":"Who wrote Moby Dick?"}'
+  -d "$(jq -n --arg model "$MODEL" \
+    '{model:$model,input:"Who wrote Moby Dick?"}')"
 ```
 
 ### Messages API (Anthropic-compatible)
@@ -335,7 +337,8 @@ Anthropic-compatible API, so Anthropic SDK clients work directly:
 curl -s $GW/messages \
   -H "$AUTH" -H "Content-Type: application/json" \
   -H "anthropic-version: 2023-06-01" \
-  -d '{"model":"$MODEL","max_tokens":20,"messages":[{"role":"user","content":"Say hello in one word"}]}'
+  -d "$(jq -n --arg model "$MODEL" \
+    '{model:$model,max_tokens:20,messages:[{role:"user",content:"Say hello in one word"}]}')"
 ```
 
 The response is Anthropic-format (`{"type":"message","role":"assistant","content":[{"type":"text",...}]}`).
@@ -368,8 +371,8 @@ test with a simple two-tool request before building on it:
 ```bash
 curl -s $GW/chat/completions \
   -H "$AUTH" -H "Content-Type: application/json" \
-  -d '{
-    "model": "$MODEL",
+  -d "$(jq -n --arg model "$MODEL" '{
+    "model": $model,
     "max_tokens": 100,
     "tools": [{
       "type": "function",
@@ -380,7 +383,7 @@ curl -s $GW/chat/completions \
       }
     }],
     "messages": [{"role": "user", "content": "What is the weather in Boston?"}]
-  }'
+  }')"
 ```
 
 A working response contains `choices[0].message.tool_calls` with
