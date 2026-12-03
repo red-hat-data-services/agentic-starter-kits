@@ -63,21 +63,24 @@ def seed_vector_store(docs_to_load: str | None = None, replace: bool = False) ->
 
     vector_store = get_vector_store()
 
-    existing = 0
+    # Emptiness check. Neither PGVector nor Milvus implements VectorStore.get(),
+    # so probe with a k=1 similarity search instead — backend-agnostic, and it
+    # doubles as an early validation of the embeddings endpoint. Any failure
+    # (collection missing, backend unreachable) is treated as "empty": seeding
+    # then either succeeds or surfaces the real error from add_texts.
+    has_existing = False
     try:
-        existing = len(vector_store.get().get("documents") or [])
+        has_existing = bool(vector_store.similarity_search(query="", k=1))
     except Exception:
-        # Backend does not support .get() or is not reachable yet; treat as empty.
-        existing = 0
+        has_existing = False
 
-    if existing and not replace:
+    if has_existing and not replace:
         print(
-            f"Vector store already has {existing} documents; skipping seeding"
-            " (pass --replace to re-create)"
+            "Vector store already has documents; skipping seeding (pass --replace to re-create)"
         )
         return 0
 
-    if existing and replace:
+    if has_existing and replace:
         print("Re-creating collection (--replace)...")
         try:
             vector_store.delete_collection()
