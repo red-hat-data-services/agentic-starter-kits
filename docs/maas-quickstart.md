@@ -106,8 +106,9 @@ This starts on `http://localhost:8000` with `POST /chat/completions` and `GET /h
 
 The agentic-rag kit additionally needs an embeddings model and a vector store
 server behind the same endpoint. The MaaS gateway does not currently serve
-the vector_io API this kit uses; its migration is tracked separately. Until
-it lands, run this kit against a server that provides both inference and
+the vector_io API this kit uses; migrating the kit is a follow-up to
+RHAI-57246, pending that platform capability. Until it lands, run this kit
+against a server that provides both inference and
 vector_io (see its README), or use its local llama-stack-based flow.
 
 ## API Key Expiry

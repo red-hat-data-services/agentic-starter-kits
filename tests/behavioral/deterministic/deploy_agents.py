@@ -72,10 +72,11 @@ EXCLUDED_AGENTS = (
     # bypass the proxy and green the gate against an *unguarded* agent -- silent,
     # so it gets its own ticket rather than a rushed special case.
     "langgraph/examples/guardrailed_agent",
-    # RHAIENG-7095: the MaaS gateway has no vector stores, so VECTOR_STORE_ID is
-    # stale and retrieval fails with `Vector_store '...' not found`. Cluster data,
-    # not code -- the ENV_SOURCE_ALIASES entry below stays, ready for the store's
-    # return.
+    # The MaaS gateway has no vector stores, so VECTOR_STORE_ID is
+    # stale and retrieval fails with `Vector_store '...' not found`. A
+    # platform capability gap, not a code bug -- the ENV_SOURCE_ALIASES entry
+    # below stays, ready for when the gateway serves vector_io (tracked as a
+    # RHAI-57246 follow-up).
     "langgraph/templates/agentic_rag",
 )
 
@@ -115,9 +116,8 @@ ENV_SOURCE_ALIASES: dict[str, dict[str, str]] = {
     # -- the deploy gates pass, because /health does not touch the vector store.
     # Renamed from OGX_* in the OGX -> Praxis/MaaS endpoint migration
     # (RHAI-57246); until agentic-rag's MaaS migration lands (a follow-up of
-    # that ticket, blocked on the gateway serving vector_io -- RHAIENG-7095),
-    # the MAAS_* vars must name an endpoint that serves both inference and
-    # vector_io.
+    # that ticket, blocked on the gateway serving vector_io), the MAAS_* vars
+    # must name an endpoint that serves both inference and vector_io.
     "langgraph/templates/agentic_rag": {
         "BASE_URL": "MAAS_BASE_URL",
         "MODEL_ID": "MAAS_MODEL_ID",
