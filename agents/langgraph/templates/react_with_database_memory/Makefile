@@ -196,7 +196,7 @@ eval: ## Run MLflow GenAI evaluation
 	@uv run --extra eval python evaluation/run_eval.py
 
 test: ## Run unit tests
-	uv run --extra dev python -m pytest tests/ --ignore=tests/integration --ignore=tests/behavioral $(PYTEST_ARGS)
+	uv run --extra dev --extra eval python -m pytest tests/ --ignore=tests/integration --ignore=tests/behavioral $(PYTEST_ARGS)
 
 test-integration: ## Run integration deployment test
 	PYTHONPATH=$$(git rev-parse --show-toplevel)/tests \

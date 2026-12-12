@@ -2,19 +2,13 @@
 
 from __future__ import annotations
 
-import pytest
+import json
+import sys
+import textwrap
+from pathlib import Path
+from unittest.mock import MagicMock, patch
 
-pytest.importorskip(
-    "mlflow", reason="eval dependencies not installed (install with --extra eval)"
-)
-
-import json  # noqa: E402
-import sys  # noqa: E402
-import textwrap  # noqa: E402
-from pathlib import Path  # noqa: E402
-from unittest.mock import MagicMock, patch  # noqa: E402
-
-import yaml  # noqa: E402
+import yaml
 
 EVAL_DIR = Path(__file__).resolve().parents[1] / "evaluation"
 sys.path.insert(0, str(EVAL_DIR.parent))
