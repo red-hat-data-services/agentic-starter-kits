@@ -273,7 +273,14 @@ uv run --extra test python -m pytest agents/langflow/templates/simple_tool_calli
 
 # Exclude slow reliability tests
 uv run --extra test python -m pytest agents/langflow/templates/simple_tool_calling_agent/tests/behavioral/ -v -m "not slow"
+
+# Offline flow checks only (no Langflow, model or env vars needed)
+uv run --extra test python -m pytest agents/langflow/templates/simple_tool_calling_agent/tests/behavioral/test_flow_contract.py -v
 ```
+
+`test_flow_contract.py` is the exception to "against the live agent": it reads `flows/outdoor-activity-agent.json`
+and checks the tool arguments, code hashes and prompt against the golden queries, and runs the tool code against stub
+modules, so it needs no running agent.
 
 | Env var | Description |
 |---------|-------------|
