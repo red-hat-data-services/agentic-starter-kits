@@ -2,12 +2,14 @@
 
 > Tested: 2026-10-08 on OpenShift 4.22 with OpenClaw 2026.9.8 and vLLM model serving
 
-**⚠ Important:** The container image used in this starter kit
+**⚠ Important:** The container image used by the Kustomize deployment in this starter kit
 (`ghcr.io/openclaw/openclaw`) is built and published by the
 [OpenClaw upstream community](https://github.com/openclaw/openclaw),
 **not by Red Hat**. It has not been built, scanned, or validated
 according to Red Hat standards. Use it at your own discretion.
 A Red Hat supported image may be provided in a future release.
+The [OpenShell sandbox](#running-in-an-openshell-sandbox) path uses the Red Hat AI agentic
+OpenClaw harness image instead.
 
 Deploy [OpenClaw](https://github.com/openclaw/openclaw) on Red Hat OpenShift with vLLM model serving. The base manifests need no cluster-admin. The MLflow tracing path and the OpenShell sandbox path need cluster-scoped permissions (a created ClusterRole for tracing, and a ClusterRole, ClusterRoleBinding, and the Agent Sandbox CRDs for OpenShell).
 
@@ -116,7 +118,7 @@ oc apply -k manifests/
 
 ## Running in an OpenShell Sandbox
 
-To run OpenClaw inside an [OpenShell](https://github.com/NVIDIA/OpenShell) sandbox, use the `Containerfile.openshell`. This builds on the shared base image (`sandboxes/base/`) and adds Node.js and the OpenClaw CLI on top.
+To run OpenClaw inside an [OpenShell](https://github.com/NVIDIA/OpenShell) sandbox, use the `Containerfile.openshell`. It uses the Red Hat AI agentic OpenClaw harness image (`quay.io/aipcc/base-images/agentic/openclaw`), pinned by digest, which already contains Node.js and the OpenClaw CLI.
 
 ### Build and push the image
 
@@ -152,23 +154,27 @@ The sandbox policy denies all network egress by default. Allow the Node.js binar
 ```bash
 openshell policy update openclaw \
   --add-endpoint <model-host>:<port> \
-  --binary /usr/local/bin/node \
+  --binary /usr/bin/node-26 \
   --rule-name model_endpoint --wait
 ```
 
-The `--binary` value must be the resolved path of the executable (`/usr/local/bin/node` in this image). OpenShell matches the path the kernel reports for the process, not a symlink.
+The `--binary` value must be the resolved path of the executable (`/usr/bin/node-26` in this image). OpenShell matches the path the kernel reports for the process, not a symlink.
 
 ### What `Containerfile.openshell` does
 
-Builds on the shared base image (`quay.io/hmoghani/openshell-base`) which provides the `sandbox` user, system packages, and the default sandbox policy. This flavor adds:
+Uses the Red Hat AI agentic OpenClaw harness image as is. That image provides:
 
-- Node.js from the official nodejs.org build (version pinned, checksum verified). OpenClaw 2026.9 needs Node.js 24.16 or newer with a WAL-reset-safe SQLite; the UBI Node.js packages link the system SQLite 3.46.1, which OpenClaw refuses to run on.
-- OpenClaw via npm (version pinned, MIT)
+- Node.js 26 and OpenClaw (MIT), installed under `/usr`
+- The `sandbox` user with home `/sandbox`, which OpenShell copies into the sandbox's workspace volume
+- No bundled sandbox policy, so OpenShell's default (no network access) applies until you allow an endpoint
+- An `openclaw` command that gives OpenClaw a private temporary directory and sets `OPENCLAW_NO_AUTO_UPDATE=1`, `DO_NOT_TRACK=1`, `OPENCLAW_DISABLE_BONJOUR=1` and `OPENCLAW_OFFLINE=1` unless you set them
+
+Add your own layers below its `FROM` line. To move to a newer OpenClaw, pick a tag from `quay.io/aipcc/base-images/agentic/openclaw` and pin its digest.
 
 ### Notes
 
 - On Kubernetes, OpenShell runs the supervisor in its own separate pod, and inside the workload `openshell-sandbox` overrides the image command (running as PID 1 applies only to the VM runtime). The command after `--` becomes the sandbox's main process. Without a command, the sandbox starts a shell, and you start the gateway by hand: `openclaw gateway --bind loopback --auth none --port 18789 --allow-unconfigured`
-- On OpenShift, OpenShell runs the sandbox with a UID and GID from the namespace's range. The sandbox works in `/sandbox`; `/workspace` from the base image is not writable there.
+- On OpenShift, OpenShell runs the sandbox with a UID and GID from the namespace's range. The sandbox works in `/sandbox`.
 - Remove sandboxes created with OpenShell 0.0.x before an upgrade to 0.1, then recreate them afterward.
 - Build with `--platform linux/amd64` when targeting x86_64 clusters from Apple Silicon machines.
-- Tested on OpenShell v0.1.2 (Helm chart 0.1.2), OpenShift 4.22 (October 2026).
+- Tested on OpenShell 0.1.11 (gateway and CLI), OpenShift 4.22 (December 2026), with OpenClaw 2026.12.1-beta.4 from the Red Hat AI agentic harness image.

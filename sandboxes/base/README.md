@@ -1,6 +1,6 @@
 # OpenShell Base Image
 
-Shared base image for all agent sandbox flavors. Contains system dependencies, user configuration, and the OpenShell entrypoint — no language runtimes or agents.
+Shared base image for agent sandbox flavors (today, Claude Code). Contains system dependencies, user configuration, and the OpenShell entrypoint — no language runtimes or agents.
 
 ## What's included
 
@@ -13,7 +13,7 @@ Shared base image for all agent sandbox flavors. Contains system dependencies, u
 
 ## What's NOT included
 
-No language runtimes (Node.js, Python), no agents, no package managers beyond the OS. These are added by the per-agent flavor images that build on top of this base.
+No language runtimes (Node.js, Python), no agents, no package managers beyond the OS. These are added by the flavor images that build on top of this base.
 
 ## Build
 
@@ -25,7 +25,7 @@ Target size: 150-200 MB (currently ~184 MB).
 
 ## How flavor images use this
 
-Each agent flavor extends this base with its runtime and agent CLI:
+A flavor extends this base with its runtime and agent CLI. For example (illustrative only; the repository's Codex flavor uses a different base):
 
 ```dockerfile
 FROM quay.io/hmoghani/openshell-base:latest
@@ -39,12 +39,12 @@ WORKDIR /workspace
 ENV AGENT_NAME=codex
 ```
 
-See the flavor Containerfiles under each agent's `deployment/` directory:
+The Claude Code flavor builds on this base: `agents/claude-code/deployment/Containerfile.openshell`.
 
-- `agents/claude-code/deployment/Containerfile.openshell`
-- `agents/codex/deployment/Containerfile.openshell`
-- `agents/opencode/deployment/Containerfile.openshell`
-- `agents/openclaw/deployment/Containerfile.openshell`
+Other OpenShell sandboxes use other base images, so changes to this base, including its policy, do not reach them:
+
+- OpenClaw (`agents/openclaw/deployment/Containerfile.openshell`) uses the Red Hat AI agentic OpenClaw harness image (`quay.io/aipcc/base-images/agentic/openclaw`), which bundles no policy.
+- Codex and OpenCode (`agents/codex/deployment/Containerfile.openshell`, `agents/opencode/deployment/Containerfile.openshell` and `Containerfile.openshell-mlflow`) use `quay.io/aipcc/agentic-ci/openshell`.
 
 ## Registry
 
