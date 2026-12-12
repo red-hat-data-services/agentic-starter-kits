@@ -207,6 +207,21 @@ class AIAgent:
         """Convert a function to its source code string."""
         return inspect.getsource(func)
 
+    def _find_actions(self, text: str) -> list[re.Match[str]]:
+        """Return Action matches, one per line, ignoring leading indentation.
+
+        Scanning stops at the first Answer line: anything after it is part of the
+        answer, such as a quoted example, and must not run.
+        """
+        matches = []
+        for line in text.split("\n"):
+            stripped = line.strip()
+            if stripped.lower().startswith("answer:"):
+                break
+            if m := self.action_re.match(stripped):
+                matches.append(m)
+        return matches
+
     def _parse_arguments(self, args_str: str) -> list[str]:
         """Parse comma-separated arguments handling quoted strings."""
         reader = csv.reader(StringIO(args_str))
@@ -340,16 +355,12 @@ class AIAgent:
                 result = self._execute()
                 self.messages.append({"role": "assistant", "content": result})
 
-                if result.lower().startswith("answer:"):
-                    idx = result.lower().find("answer:")
-                    return result[idx + len("answer:") :].strip()
+                # Strip indentation the same way _find_actions does.
+                stripped = result.lstrip()
+                if stripped.lower().startswith("answer:"):
+                    return stripped[len("answer:") :].strip()
 
-                actions = [
-                    m
-                    for line in result.split("\n")
-                    for m in [self.action_re.match(line)]
-                    if m
-                ]
+                actions = self._find_actions(result)
 
                 if actions:
                     observations = []
@@ -414,35 +425,54 @@ class AIAgent:
         Your available actions are:
         {}
 
+        Gather everything the question needs before you answer, for every product or
+        brand it names. If the question mentions prices, use search_price. If it
+        mentions reviews, ratings or quality, use search_reviews. A question that
+        mentions both needs both. When a question asks which product or brand is better
+        or offers the better value, the answer depends on both price and quality, so use
+        both tools even if it does not mention them. Questions that are not about
+        products or brands need no actions. You may write several Action lines in one
+        turn.
+
         Example session:
 
         [Question: How much does a Lenovo Laptop costs?
-        Thought: I should look the Laptop price using get_average_price
+        Thought: I should look up the Lenovo price using search_price
 
-        Action: get_average_price("Lenovo")
+        Action: search_price("Lenovo")
         PAUSE
 
         You will be called again with this:
 
-        Observation: A lenovo laptop average price is $400
+        Observation: Price of Lenovo is $400
 
         You then output:
 
         Answer: A lenovo laptop costs $400
         ,
-        Questions: How much does a Lenovo Laptop costs and what are the reviews?
-        Thought: I need to find out both the price and the reviews for a Lenovo laptop. I will first search for the price and then look for the reviews.
+        Question: How much does a Lenovo Laptop costs and what are the reviews?
+        Thought: The question asks for the price and the reviews, so I need both lookups.
 
         Action: search_price("Lenovo")
+        Action: search_reviews("Lenovo")
         PAUSE
-        -- running search_price ['Lenovo']
-        Observation: Price of Lenovo is $400
-        Result: Action: search_reviews("Lenovo")
+
+        Observation: Price of Lenovo is $400 | Reviews of Lenovo are good
+
+        Answer: A Lenovo laptop costs $400 and the reviews are good.
+        ,
+        Question: Which brand offers the best value - Lenovo or Dell?
+        Thought: Value depends on price and quality, so I need the price and the reviews of both brands.
+
+        Action: search_price("Lenovo")
+        Action: search_price("Dell")
+        Action: search_reviews("Lenovo")
+        Action: search_reviews("Dell")
         PAUSE
-        -- running search_reviews ['Lenovo']
-        Observation: Reviews of Lenovo are good
-        Result: Answer: A Lenovo laptop costs $400 and the reviews are good.
-        Final answer: A Lenovo laptop costs $400 and the reviews are good.]
+
+        Observation: Price of Lenovo is $400 | Price of Dell is $400 | Reviews of Lenovo are good | Reviews of Dell are good
+
+        Answer: Lenovo and Dell offer the same value: both cost $400 and both have good reviews, so neither is the better buy.]
 
         """.strip()
 

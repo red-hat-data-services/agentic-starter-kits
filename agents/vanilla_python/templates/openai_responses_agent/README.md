@@ -16,6 +16,20 @@ endpoint that serves it. Chat Completions-only endpoints also work: when `/v1/re
 agent automatically retries over `POST /v1/chat/completions` (see the fallback notes in
 [LLM API Surfaces](../../../../docs/llm-api-surfaces.md)).
 
+### How the loop reads the model's output
+
+The system prompt in `src/openai_responses_agent/agent.py` teaches the model a plain-text format, and `query()` acts on it:
+
+- Each line that starts with `Action: tool_name("arg")` runs that tool. Leading indentation is ignored, and one turn may
+  contain several `Action:` lines; their results come back together as one `Observation:`.
+- A reply that starts with `Answer:` ends the loop and returns the text after it. Scanning for actions stops at the first
+  `Answer:` line, so an action quoted inside an answer does not run.
+- A reply with no `Action:` line is returned as the final answer.
+
+With the bundled tools, the prompt asks for `search_price` when a question mentions prices, `search_reviews` when it
+mentions reviews, ratings or quality, and both when it asks which product or brand is better or the better value. If
+you register your own tools with `register_tool()`, edit these rules and the example sessions in the prompt to match them.
+
 ---
 
 ## Prerequisites
