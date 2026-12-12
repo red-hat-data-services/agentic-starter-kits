@@ -2,13 +2,13 @@
 #
 # Uses the Red Hat AI agentic OpenClaw harness image as is. It ships Node.js,
 # OpenClaw (MIT) and the OpenShell sandbox contract: the `sandbox` user, a
-# /sandbox home that OpenShell can seed, and no bundled policy, so OpenShell's
-# default (no network access) applies until you allow an endpoint.
+# /sandbox home that OpenShell can seed, and no bundled policy, so the
+# sandbox's network access comes from the gateway (its default denies all).
 # Add your own layers below the FROM line.
 #
 # Build:
 #   podman build --platform linux/amd64 -t openclaw-sandbox:latest -f Containerfile.openshell .
 #
-# To update: skopeo inspect --raw docker://quay.io/aipcc/base-images/agentic/openclaw:<tag> | sha256sum
+# To update: skopeo inspect --override-os linux --format '{{.Digest}}' docker://quay.io/aipcc/base-images/agentic/openclaw:<tag>
 # quay.io/aipcc/base-images/agentic/openclaw:2026.12.1-beta.4-1796823861
 FROM quay.io/aipcc/base-images/agentic/openclaw@sha256:6a93fb5d225a44990bbc6a8eb7f05e157550ac4e74496a42e709ec825e085189

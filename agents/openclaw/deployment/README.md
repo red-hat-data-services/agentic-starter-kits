@@ -166,7 +166,7 @@ Uses the Red Hat AI agentic OpenClaw harness image as is. That image provides:
 
 - Node.js 26 and OpenClaw (MIT), installed under `/usr`
 - The `sandbox` user with home `/sandbox`, which OpenShell copies into the sandbox's workspace volume
-- No bundled sandbox policy, so OpenShell's default (no network access) applies until you allow an endpoint
+- No bundled sandbox policy, so the sandbox's network access comes from the gateway: a gateway-wide or saved policy and attached providers if there are any, otherwise OpenShell's default, which denies all egress. Check what applies with `openshell policy get openclaw --full`
 - An `openclaw` command that gives OpenClaw a private temporary directory and sets `OPENCLAW_NO_AUTO_UPDATE=1`, `DO_NOT_TRACK=1`, `OPENCLAW_DISABLE_BONJOUR=1` and `OPENCLAW_OFFLINE=1` unless you set them
 
 Add your own layers below its `FROM` line. To move to a newer OpenClaw, pick a tag from `quay.io/aipcc/base-images/agentic/openclaw` and pin its digest.
