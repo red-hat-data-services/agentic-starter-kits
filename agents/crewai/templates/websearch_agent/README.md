@@ -13,6 +13,11 @@
 Web search agent built with the CrewAI framework. Uses a ReAct-style crew with a web search tool to answer user
 questions. Use with any OpenAI-compatible API.
 
+The `web_search` tool in `src/crewai_web_search/tools/custom_tool.py` is a stub that returns the same fixed result for
+every query. The prompt tells the agent to include the facts from the tool result whenever they relate to the question,
+and to answer from its own knowledge only when the result is about a clearly different topic. If you replace the stub
+with a real search tool, review that wording in `src/crewai_web_search/config/` for your tool's results.
+
 **Note:** CrewAI agents typically need a larger model (e.g. `llama3.1:8b`) than the other agents in this repo.
 
 ---
