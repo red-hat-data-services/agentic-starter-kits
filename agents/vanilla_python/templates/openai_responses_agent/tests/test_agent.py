@@ -1,3 +1,4 @@
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -202,6 +203,103 @@ class TestFindActions:
         agent = _make_agent_with_tools()
         assert agent._find_actions("Thought: no tool needed\nAnswer: hi") == []
 
+    def test_action_inside_code_fence_is_ignored(self):
+        agent = _make_agent_with_tools()
+        text = (
+            "You can look it up like this:\n"
+            "```python\n"
+            '    Action: search_price("Nike")\n'
+            "```\n"
+            'Action: search_reviews("Nike")'
+        )
+        found = [m.group(1) for m in agent._find_actions(text)]
+        assert found == ["search_reviews"]
+
+    def test_inner_three_backtick_fence_does_not_close_a_four_backtick_block(self):
+        agent = _make_agent_with_tools()
+        text = (
+            "````markdown\n"
+            "```\n"
+            'Action: search_price("Nike")\n'
+            "```\n"
+            'Action: search_price("Puma")\n'
+            "````\n"
+            'Action: search_reviews("Nike")'
+        )
+        found = [m.groups() for m in agent._find_actions(text)]
+        assert found == [("search_reviews", '"Nike"')]
+
+    def test_longer_fence_closes_a_shorter_one(self):
+        agent = _make_agent_with_tools()
+        text = (
+            '```\nAction: search_price("Nike")\n`````\nAction: search_reviews("Nike")'
+        )
+        assert [m.group(1) for m in agent._find_actions(text)] == ["search_reviews"]
+
+    def test_unclosed_code_fence_hides_the_rest(self):
+        agent = _make_agent_with_tools()
+        text = '```\nAction: search_price("Nike")'
+        assert agent._find_actions(text) == []
+
+    def test_inline_code_line_does_not_open_a_fence(self):
+        agent = _make_agent_with_tools()
+        text = '```search_price``` is the tool.\nAction: search_price("Nike")'
+        assert [m.group(1) for m in agent._find_actions(text)] == ["search_price"]
+
+    def test_fence_with_info_string_does_not_close_an_open_block(self):
+        agent = _make_agent_with_tools()
+        text = (
+            "```\n"
+            "```python\n"
+            'Action: search_price("Nike")\n'
+            "```\n"
+            'Action: search_reviews("Nike")'
+        )
+        # ```python is content of the open block; the next bare ``` closes it.
+        assert [m.group(1) for m in agent._find_actions(text)] == ["search_reviews"]
+
+    def test_query_warns_when_actions_are_only_inside_fences(self, caplog):
+        agent = _make_agent_with_tools()
+        reply = '```\nAction: search_price("Nike")\n```\nPAUSE'
+        agent._execute = MagicMock(return_value=reply)
+
+        with caplog.at_level("WARNING", logger="openai_responses_agent.agent"):
+            assert agent.query("Price of Nike?") == reply
+
+        warnings = [
+            r.getMessage()
+            for r in caplog.records
+            if r.name == "openai_responses_agent.agent"
+        ]
+        assert len(warnings) == 1 and "Action lines" in warnings[0]
+
+    def test_query_does_not_warn_for_a_plain_answer(self, caplog):
+        agent = _make_agent_with_tools()
+        agent._execute = MagicMock(return_value="Answer: hi")
+
+        with caplog.at_level("WARNING", logger="openai_responses_agent.agent"):
+            assert agent.query("Hi") == "hi"
+
+        assert not [
+            r for r in caplog.records if r.name == "openai_responses_agent.agent"
+        ]
+
+    def test_query_returns_reply_with_fenced_action_as_text(self):
+        agent = _make_agent_with_tools()
+        calls = []
+
+        def search_price(brand: str) -> str:
+            calls.append(brand)
+            return "unused"
+
+        agent.register_tool("search_price", search_price)
+        reply = 'Use this format:\n```\n    Action: search_price("Nike")\n```'
+        agent._execute = MagicMock(return_value=reply)
+
+        assert agent.query("How do I ask for a price?") == reply
+        assert calls == []
+        agent._execute.assert_called_once()
+
     def test_query_runs_indented_action_from_model_output(self):
         agent = _make_agent_with_tools()
         agent._execute = MagicMock(
@@ -250,8 +348,42 @@ class TestFinalAnswer:
         answer = agent.query("How would I check Nike's price?")
 
         assert calls == []
-        assert answer == reply
+        assert (
+            answer
+            == 'Here is how you would look it up:\n    Action: search_price("Nike")'
+        )
         agent._execute.assert_called_once()
+
+    def test_answer_line_after_thought_returns_only_the_answer(self):
+        # The custom-tool prompt asks for "a line that starts with Answer:".
+        agent = _make_agent_with_tools()
+        agent._execute = MagicMock(
+            return_value="Thought: I know this already.\nAnswer: It is sunny in Paris."
+        )
+
+        assert agent.query("Weather in Paris?") == "It is sunny in Paris."
+        agent._execute.assert_called_once()
+
+    def test_multiline_answer_after_thought_keeps_every_answer_line(self):
+        agent = _make_agent_with_tools()
+        agent._execute = MagicMock(
+            return_value="Thought: done.\nAnswer: Two options:\n- Nike\n- Puma\n"
+        )
+
+        assert agent.query("Options?") == "Two options:\n- Nike\n- Puma"
+
+    def test_answer_line_inside_code_fence_is_not_the_final_answer(self):
+        agent = _make_agent_with_tools()
+        reply = "Reply like this:\n```\nAnswer: your answer\n```"
+        agent._execute = MagicMock(return_value=reply)
+
+        assert agent.query("What format do you use?") == reply
+
+    def test_reply_without_answer_line_is_returned_whole(self):
+        agent = _make_agent_with_tools()
+        agent._execute = MagicMock(return_value="  Thought: hello there  ")
+
+        assert agent.query("Hi") == "Thought: hello there"
 
     def test_action_before_answer_line_still_runs(self):
         agent = _make_agent_with_tools()
@@ -365,3 +497,72 @@ class TestSystemPrompt:
             "search_price",
             "search_reviews",
         }
+
+
+DEFAULT_PROMPT = Path(__file__).parent / "fixtures" / "default_system_prompt.txt"
+
+
+def _prompt_for(tools):
+    with patch("openai_responses_agent.agent.OpenAI"):
+        agent = AIAgent(model="test-model", base_url="http://localhost:8000")
+    for name, func in tools:
+        agent.register_tool(name, func)
+    agent.setup_system_prompt()
+    return agent.messages[0]["content"]
+
+
+def get_weather(city: str) -> str:
+    return f"Sunny in {city}"
+
+
+class TestPromptForRegisteredTools:
+    """Shopping rules and examples apply only to the bundled tool pair."""
+
+    def test_default_tools_keep_the_cluster_validated_prompt(self):
+        # The fixture is the exact prompt a Qwen2.5-7B cluster eval passed with.
+        from openai_responses_agent.tools import search_price, search_reviews
+
+        prompt = _prompt_for(
+            [("search_price", search_price), ("search_reviews", search_reviews)]
+        )
+        assert prompt + "\n" == DEFAULT_PROMPT.read_text()
+
+    def test_custom_tools_get_no_shopping_rules_or_examples(self):
+        prompt = _prompt_for([("get_weather", get_weather)])
+
+        assert "def get_weather(city: str)" in prompt
+        assert "search_price" not in prompt
+        assert "search_reviews" not in prompt
+        assert "Lenovo" not in prompt
+        # Without the examples the prompt must still teach the syntax query() parses.
+        assert 'Action: tool_name("argument")' in prompt
+        assert "\n        Answer: followed by" in prompt
+
+    def test_one_bundled_tool_alone_gets_no_shopping_rules(self):
+        from openai_responses_agent.tools import search_price
+
+        prompt = _prompt_for(
+            [("search_price", search_price), ("get_weather", get_weather)]
+        )
+        assert "search_reviews" not in prompt
+        assert "Lenovo" not in prompt
+
+    def test_bundled_tools_plus_a_custom_one_keep_shopping_rules(self):
+        from openai_responses_agent.tools import search_price, search_reviews
+
+        prompt = _prompt_for(
+            [
+                ("search_price", search_price),
+                ("search_reviews", search_reviews),
+                ("get_weather", get_weather),
+            ]
+        )
+        assert "def get_weather(city: str)" in prompt
+        assert "Which brand offers the best value" in prompt
+        # The custom tool may be needed for questions that are not about products.
+        flat = " ".join(prompt.split())
+        assert "need no actions" not in flat
+        assert (
+            "not about products or brands need no search_price or search_reviews "
+            "actions" in flat
+        )
