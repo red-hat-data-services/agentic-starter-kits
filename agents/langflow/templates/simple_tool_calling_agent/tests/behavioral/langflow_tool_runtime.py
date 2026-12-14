@@ -11,15 +11,32 @@ from typing import Any
 
 import pytest
 
+FAKE_KEY = "fake-nps-key-0123456789"
+
+
+class _HTTPError(Exception):
+    def __init__(self, message: str, response: Any = None) -> None:
+        super().__init__(message)
+        self.response = response
+
+
+class _Timeout(Exception):
+    pass
+
 
 class _Response:
-    def __init__(self, url: str, payload: dict[str, Any]) -> None:
-        self.status_code = 200
+    def __init__(self, status: int, url: str, payload: dict[str, Any]) -> None:
+        self.status_code = status
         self.url = url
         self._payload = payload
 
     def raise_for_status(self) -> None:
-        return None
+        if self.status_code >= 400:
+            # requests puts the full URL, query string included, in this message.
+            raise _HTTPError(
+                f"{self.status_code} Error for url: {self.url}?api_key={FAKE_KEY}",
+                response=self,
+            )
 
     def json(self) -> dict[str, Any]:
         return self._payload
@@ -28,17 +45,29 @@ class _Response:
 class FakeRequests(types.ModuleType):
     """Stand-in for the requests module that records every GET."""
 
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        status: int = 200,
+        raise_exc: Exception | None = None,
+        payloads: dict[str, dict[str, Any]] | None = None,
+    ) -> None:
+        """payloads maps a URL suffix such as "/alerts" to the JSON it returns."""
         super().__init__("requests")
-        self.exceptions = types.SimpleNamespace(
-            HTTPError=type("HTTPError", (Exception,), {}),
-            Timeout=type("Timeout", (Exception,), {}),
-        )
+        self.exceptions = types.SimpleNamespace(HTTPError=_HTTPError, Timeout=_Timeout)
         self.calls: list[dict[str, Any]] = []
+        self._status = status
+        self._raise = raise_exc
+        self._payloads = payloads or {}
 
     def get(self, url: str, **kwargs: Any) -> _Response:
         self.calls.append({"url": url, **kwargs})
-        return _Response(url, {"data": [], "total": 0})
+        if self._raise is not None:
+            raise self._raise
+        payload = next(
+            (p for suffix, p in self._payloads.items() if url.endswith(suffix)),
+            {"data": [], "total": 0},
+        )
+        return _Response(self._status, url, payload)
 
 
 def _make_input(**kwargs: Any) -> dict[str, Any]:
@@ -71,8 +100,7 @@ def run_tool(
 ) -> dict[str, Any]:
     """Exec component code, set its inputs and return the tool method's data."""
     _stub_lfx(monkeypatch, fake)
-    # The NPS components use SecretStrInput without importing it.
-    namespace: dict[str, Any] = {"SecretStrInput": _make_input}
+    namespace: dict[str, Any] = {}
     exec(compile(code, f"<{method}>", "exec"), namespace)  # noqa: S102
     base = sys.modules["lfx.custom"].Component
     component_cls = next(

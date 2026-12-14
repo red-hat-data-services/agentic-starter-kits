@@ -15,13 +15,16 @@ from typing import Any
 
 import pytest
 from conftest import load_golden
-from langflow_tool_runtime import FakeRequests, run_tool
+from langflow_tool_runtime import FAKE_KEY, FakeRequests, run_tool
 
 pytestmark = [pytest.mark.langflow_tool_calling, pytest.mark.unit]
 
 FLOW_PATH = (
     Path(__file__).resolve().parents[2] / "flows" / "outdoor-activity-agent.json"
 )
+ALERT = {"title": "Road closed", "category": "Park Closure", "description": "x"}
+ZION = {"parkCode": "zion", "fullName": "Zion National Park"}
+NPS_TOOLS = {"search_parks": {"state_code": "UT"}, "get_alerts": {"park_code": "zion"}}
 
 
 def _nodes() -> list[dict[str, Any]]:
@@ -62,20 +65,16 @@ def test_golden_tools_exist_in_flow() -> None:
     )
 
 
-@pytest.mark.parametrize("arg", ["state_code", "query"])
-def test_search_parks_args_are_model_chosen_with_no_hidden_filter(arg: str) -> None:
-    """search_parks arguments must be tool arguments with empty defaults.
+def _assert_model_chosen_with_no_default(tool: str, arg: str) -> None:
+    """Assert arg is a tool argument with an empty default in all three places.
 
-    A fixed state_code of "CO" sent every search to Colorado, so
-    "Find national parks in Utah" came back with Colorado parks. A query
-    default of "hiking" silently filtered state-only searches to hiking.
-    The default lives in three places (template, component code, tool
-    metadata) and all three must agree.
+    The default lives in the template, the component code and the tool
+    metadata; all three must agree or the model sees a hidden fixed value.
     """
-    search = _tools()["search_parks"]
-    field = search["template"][arg]
-    code_input = _input_kwargs(search["template"]["code"]["value"], arg)
-    meta_arg = search["meta"]["args"].get(arg)
+    entry = _tools()[tool]
+    field = entry["template"][arg]
+    code_input = _input_kwargs(entry["template"]["code"]["value"], arg)
+    meta_arg = entry["meta"]["args"].get(arg)
 
     assert field.get("tool_mode") is True, f"template {arg} must be in tool mode"
     assert field.get("value") == "", (
@@ -93,17 +92,58 @@ def test_search_parks_args_are_model_chosen_with_no_hidden_filter(arg: str) -> N
     )
 
 
-def test_search_parks_code_hash_matches_code() -> None:
+@pytest.mark.parametrize("arg", ["state_code", "query"])
+def test_search_parks_args_are_model_chosen_with_no_hidden_filter(arg: str) -> None:
+    """search_parks arguments must be tool arguments with empty defaults.
+
+    A fixed state_code of "CO" sent every search to Colorado, so
+    "Find national parks in Utah" came back with Colorado parks. A query
+    default of "hiking" silently filtered state-only searches to hiking.
+    """
+    _assert_model_chosen_with_no_default("search_parks", arg)
+
+
+@pytest.mark.parametrize("arg", ["latitude", "longitude"])
+def test_forecast_coordinates_are_tool_args_with_no_default(arg: str) -> None:
+    """get_forecast must take the location's coordinates from the model.
+
+    Fixed coordinates answered every weather question with the weather at
+    Rocky Mountain National Park, whatever city the user named.
+    """
+    _assert_model_chosen_with_no_default("get_forecast", arg)
+
+
+def test_forecast_timezone_follows_the_location() -> None:
+    """A fixed timezone shifts daily values for places outside it; use auto."""
+    template = _tools()["get_forecast"]["template"]
+    assert template["timezone"]["value"] == "auto"
+    assert _input_kwargs(template["code"]["value"], "timezone")["value"] == "auto"
+
+
+def test_get_alerts_has_no_default_park_code() -> None:
+    """A default of "romo" returned Rocky Mountain's alerts for any park."""
+    _assert_model_chosen_with_no_default("get_alerts", "park_code")
+
+
+@pytest.mark.parametrize(
+    "component",
+    [
+        "OpenMeteoForecastComponent",
+        "NPSSearchParksComponent",
+        "NPSParkAlertsComponent",
+    ],
+)
+def test_tool_code_hash_matches_code(component: str) -> None:
     """Langflow stores sha256(code)[:12]; a stale hash marks the node as edited."""
     for node in _nodes():
-        if node["data"].get("type") != "NPSSearchParksComponent":
+        if node["data"].get("type") != component:
             continue
         node_data = node["data"]["node"]
         code = node_data["template"]["code"]["value"]
         expected = hashlib.sha256(code.encode()).hexdigest()[:12]
         assert node_data["metadata"]["code_hash"] == expected
         return
-    raise AssertionError("NPSSearchParksComponent node not found")
+    raise AssertionError(f"{component} node not found")
 
 
 def test_prompt_resolves_unknown_park_code_before_alerts() -> None:
@@ -126,11 +166,31 @@ def test_prompt_resolves_unknown_park_code_before_alerts() -> None:
     assert "the code and the park name disagree" in prompts[0]
 
 
+def test_prompt_tells_model_to_pass_coordinates() -> None:
+    """The forecast tool needs coordinates; the prompt must say to pass them."""
+    prompts = [
+        node["data"]["node"]["template"]["system_prompt"]["value"]
+        for node in _nodes()
+        if "system_prompt" in node["data"].get("node", {}).get("template", {})
+    ]
+    assert len(prompts) == 1, f"expected one agent prompt, found {len(prompts)}"
+    assert "pass them as the latitude and longitude arguments" in prompts[0]
+    # The tool schema types them as strings; a bare JSON number fails validation.
+    assert "as strings" in prompts[0]
+
+
+def _run_tool(
+    monkeypatch: pytest.MonkeyPatch, tool: str, fake: FakeRequests, **values: Any
+) -> dict[str, Any]:
+    """Run the named tool's component code offline and return its data."""
+    code = _tools()[tool]["template"]["code"]["value"]
+    return run_tool(monkeypatch, code, tool, fake, **values)
+
+
 def _search_parks(monkeypatch: pytest.MonkeyPatch, **values: Any) -> tuple:
     """Run search_parks offline; return its data and the recorded requests."""
     fake = FakeRequests()
-    code = _tools()["search_parks"]["template"]["code"]["value"]
-    return run_tool(monkeypatch, code, "search_parks", fake, **values), fake.calls
+    return _run_tool(monkeypatch, "search_parks", fake, **values), fake.calls
 
 
 @pytest.mark.parametrize(
@@ -174,3 +234,235 @@ def test_search_parks_treats_missing_state_and_query_as_empty(
     assert len(calls) == 1
     assert "stateCode" not in calls[0]["params"]
     assert "q" not in calls[0]["params"]
+
+
+@pytest.mark.parametrize("tool", sorted(NPS_TOOLS))
+def test_nps_key_goes_in_header_not_url(
+    monkeypatch: pytest.MonkeyPatch, tool: str
+) -> None:
+    """The NPS key belongs in the X-Api-Key header, never in the URL or query."""
+    fake = FakeRequests()
+    _run_tool(monkeypatch, tool, fake, api_key=FAKE_KEY, **NPS_TOOLS[tool])
+    assert fake.calls
+    for call in fake.calls:
+        assert call.get("headers", {}).get("X-Api-Key") == FAKE_KEY
+        assert FAKE_KEY not in call["url"]
+        assert FAKE_KEY not in json.dumps(call.get("params", {}))
+
+
+@pytest.mark.parametrize("status", [429, 503])
+@pytest.mark.parametrize("tool", sorted(NPS_TOOLS))
+def test_nps_http_error_returns_status_only(
+    monkeypatch: pytest.MonkeyPatch, tool: str, status: int
+) -> None:
+    """HTTP error text carries the request URL; the tool must return only the status."""
+    fake = FakeRequests(status=status)
+    result = _run_tool(monkeypatch, tool, fake, api_key=FAKE_KEY, **NPS_TOOLS[tool])
+    assert FAKE_KEY not in json.dumps(result)
+    assert "url" not in result["error"].lower()
+    assert str(status) in result["error"]
+
+
+@pytest.mark.parametrize(
+    ("tool", "values"),
+    [
+        ("search_parks", {"state_code": "UT", "api_key": FAKE_KEY}),
+        ("get_alerts", {"park_code": "zion", "api_key": FAKE_KEY}),
+        ("get_forecast", {"latitude": "42.36", "longitude": "-71.06"}),
+    ],
+)
+def test_unexpected_error_text_is_not_returned(
+    monkeypatch: pytest.MonkeyPatch, tool: str, values: dict[str, Any]
+) -> None:
+    """Raw exception text can carry URLs or keys; tools return a fixed message."""
+    leak = f"boom https://example.invalid/?api_key={FAKE_KEY}"
+    fake = FakeRequests(raise_exc=ValueError(leak))
+    result = _run_tool(monkeypatch, tool, fake, **values)
+    assert "error" in result
+    assert "boom" not in result["error"]
+    assert FAKE_KEY not in json.dumps(result)
+
+
+def test_forecast_http_error_returns_status_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Open-Meteo errors return only the status, like the NPS tools."""
+    fake = FakeRequests(status=500)
+    result = _run_tool(
+        monkeypatch, "get_forecast", fake, latitude="42.36", longitude="-71.06"
+    )
+    assert result["error"] == "HTTP error: status 500"
+
+
+def test_forecast_sends_model_coordinates_and_auto_timezone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The model's coordinates reach the API, with the location's own timezone."""
+    fake = FakeRequests()
+    _run_tool(monkeypatch, "get_forecast", fake, latitude="42.36", longitude="-71.06")
+    params = fake.calls[0]["params"]
+    assert (params["latitude"], params["longitude"]) == ("42.36", "-71.06")
+    assert params["timezone"] == "auto"
+
+
+@pytest.mark.parametrize(
+    "coords",
+    [
+        {"latitude": "", "longitude": "-71.06"},
+        {"latitude": "42.36", "longitude": "  "},
+        {"latitude": None, "longitude": "-71.06"},
+    ],
+)
+def test_forecast_without_coordinates_returns_error_without_calling_api(
+    monkeypatch: pytest.MonkeyPatch, coords: dict[str, str | None]
+) -> None:
+    """Missing coordinates must not fall back to a fixed location."""
+    fake = FakeRequests()
+    result = _run_tool(monkeypatch, "get_forecast", fake, **coords)
+    assert fake.calls == []
+    assert "latitude and longitude" in result["error"]
+
+
+@pytest.mark.parametrize("park_code", ["", "   "])
+def test_get_alerts_without_code_returns_error_without_calling_api(
+    monkeypatch: pytest.MonkeyPatch, park_code: str
+) -> None:
+    """Missing park_code must not fall back to a fixed park."""
+    fake = FakeRequests()
+    result = _run_tool(
+        monkeypatch, "get_alerts", fake, park_code=park_code, api_key=FAKE_KEY
+    )
+    assert fake.calls == []
+    assert "park_code" in result["error"]
+    assert "alerts" not in result
+
+
+@pytest.mark.parametrize(
+    ("latitude", "longitude", "sent"),
+    [
+        (0, 0, ("0", "0")),
+        (42.36, -71.06, ("42.36", "-71.06")),
+        (" 42.36 ", "-71.06", ("42.36", "-71.06")),
+    ],
+)
+def test_forecast_accepts_zero_and_numeric_coordinates(
+    monkeypatch: pytest.MonkeyPatch,
+    latitude: Any,
+    longitude: Any,
+    sent: tuple[str, str],
+) -> None:
+    """0 is a real coordinate (equator, prime meridian), and numbers are valid."""
+    fake = FakeRequests()
+    result = _run_tool(
+        monkeypatch, "get_forecast", fake, latitude=latitude, longitude=longitude
+    )
+    assert "error" not in result
+    assert (
+        fake.calls[0]["params"]["latitude"],
+        fake.calls[0]["params"]["longitude"],
+    ) == sent
+
+
+@pytest.mark.parametrize(
+    "coords",
+    [
+        {"latitude": "Boston", "longitude": "-71.06"},
+        {"latitude": "42.36", "longitude": "71W"},
+    ],
+)
+def test_forecast_rejects_non_numeric_coordinates_without_calling_api(
+    monkeypatch: pytest.MonkeyPatch, coords: dict[str, str]
+) -> None:
+    """A place name instead of a number gets a usable error, not an opaque 400."""
+    fake = FakeRequests()
+    result = _run_tool(monkeypatch, "get_forecast", fake, **coords)
+    assert fake.calls == []
+    assert "decimal" in result["error"]
+
+
+@pytest.mark.parametrize("tool", sorted(NPS_TOOLS))
+def test_nps_requests_do_not_follow_redirects(
+    monkeypatch: pytest.MonkeyPatch, tool: str
+) -> None:
+    """requests forwards X-Api-Key on a cross-host redirect, so never follow one."""
+    fake = FakeRequests()
+    _run_tool(monkeypatch, tool, fake, api_key=FAKE_KEY, **NPS_TOOLS[tool])
+    assert fake.calls
+    assert all(call.get("allow_redirects") is False for call in fake.calls)
+
+
+@pytest.mark.parametrize("tool", sorted(NPS_TOOLS))
+def test_nps_redirect_returns_status_error(
+    monkeypatch: pytest.MonkeyPatch, tool: str
+) -> None:
+    """A redirect response is an error the model sees, not an empty result."""
+    fake = FakeRequests(status=302)
+    result = _run_tool(monkeypatch, tool, fake, api_key=FAKE_KEY, **NPS_TOOLS[tool])
+    assert len(fake.calls) == 1
+    assert "302" in result["error"]
+    assert FAKE_KEY not in json.dumps(result)
+
+
+def test_get_alerts_reports_the_normalised_park_code(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The result names the code that was queried, trimmed and upper-cased."""
+    fake = FakeRequests(payloads={"/alerts": {"data": [ALERT]}})
+    result = _run_tool(
+        monkeypatch, "get_alerts", fake, park_code=" Zion ", api_key=FAKE_KEY
+    )
+    assert fake.calls[0]["params"]["parkCode"] == "zion"
+    assert result["park_code"] == "ZION"
+
+
+def test_get_alerts_with_alerts_does_not_look_up_the_park(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Alerts came back, so the code matched a park; one request is enough."""
+    fake = FakeRequests(payloads={"/alerts": {"data": [ALERT]}})
+    result = _run_tool(
+        monkeypatch, "get_alerts", fake, park_code="zion", api_key=FAKE_KEY
+    )
+    assert len(fake.calls) == 1
+    assert result["total_alerts"] == 1
+
+
+def test_get_alerts_unknown_code_is_an_error_not_no_alerts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """NPS returns no alerts for a mistyped code; that is not "no alerts"."""
+    fake = FakeRequests(payloads={"/parks": {"data": [], "total": 0}})
+    result = _run_tool(
+        monkeypatch, "get_alerts", fake, park_code="zoin", api_key=FAKE_KEY
+    )
+    assert [c["url"].rsplit("/", 1)[-1] for c in fake.calls] == ["alerts", "parks"]
+    assert fake.calls[1]["params"]["parkCode"] == "zoin"
+    assert "alerts" not in result
+    assert "ZOIN" in result["error"]
+    assert "search_parks" in result["error"]
+
+
+def test_get_alerts_no_alerts_for_a_verified_park_names_the_park(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """No alerts for a real park says which park, so the model can check it."""
+    fake = FakeRequests(payloads={"/parks": {"data": [ZION], "total": 1}})
+    result = _run_tool(
+        monkeypatch, "get_alerts", fake, park_code="zion", api_key=FAKE_KEY
+    )
+    assert "error" not in result
+    assert result["park_name"] == "Zion National Park"
+    assert result["total_alerts"] == 0
+    assert result["alerts"] == ["No active alerts for Zion National Park"]
+
+
+def test_get_alerts_ignores_parks_with_a_different_code(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Only an exact park code match verifies the code."""
+    fake = FakeRequests(payloads={"/parks": {"data": [ZION], "total": 1}})
+    result = _run_tool(
+        monkeypatch, "get_alerts", fake, park_code="zio", api_key=FAKE_KEY
+    )
+    assert "alerts" not in result
+    assert "ZIO" in result["error"]

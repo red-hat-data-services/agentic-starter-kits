@@ -19,11 +19,11 @@ national park data) and reasons over the results to answer user questions. Inclu
 
 ### Tools
 
-| Tool                | API        | Description                                            |
-|---------------------|------------|--------------------------------------------------------|
-| Open-Meteo Forecast | Open-Meteo | Daily weather forecast (temp, wind, precipitation, UV) |
-| NPS Search Parks    | NPS API    | Search national parks by state                         |
-| NPS Park Alerts     | NPS API    | Active alerts and closures for a park                  |
+| Tool                | API        | Description                                                                                                 |
+|---------------------|------------|-------------------------------------------------------------------------------------------------------------|
+| Open-Meteo Forecast | Open-Meteo | Daily weather forecast for the latitude and longitude the agent passes                                      |
+| NPS Search Parks    | NPS API    | Search national parks by state                                                                              |
+| NPS Park Alerts     | NPS API    | Active alerts and closures for the four-letter park code the agent passes; an unknown code returns an error |
 
 > **Note:** Unlike other agents in this repo, Langflow agents do not deploy a custom container. The "agent" is a JSON
 > flow definition imported into an existing Langflow instance. There is no Dockerfile, Helm chart, or FastAPI
