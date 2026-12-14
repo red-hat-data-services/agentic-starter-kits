@@ -23,10 +23,12 @@ import os
 import subprocess
 import sys
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
+import httpx
 from deploy_agents import (
     DEFAULT_DEPLOY_TIMEOUT,
     DEPLOY_TIMEOUTS,
@@ -34,6 +36,8 @@ from deploy_agents import (
     EXCLUDED_AGENTS,
     EXTRA_DEPLOYMENTS,
     REPO_ROOT,
+    HealthCheckError,
+    ReadinessProbe,
     build_env_map,
     container_image_for,
     current_namespace,
@@ -226,7 +230,7 @@ def _deploy_one(
     token: str,
     record: _DeployedRecord,
 ) -> None:
-    """Steps 1-5 for one agent, in the only order that works."""
+    """Steps 1-6 for one agent, in the only order that works."""
     agent_name = load_agent_name(target.agent_dir)
     write_env_file(
         target.agent_dir,
@@ -262,6 +266,50 @@ def _deploy_one(
     # 5. token refresh last — the secret must exist and the pod must be up for
     #    the rollout restart to take.
     refresh_mlflow_token(namespace, target.deployment_names, token=token)
+
+    # 6. readiness again, through the route. The restart in step 5 replaces the
+    #    pod; `rollout status` returns before the router drops the old pod's IP,
+    #    and a request sent there comes back as the router's HTML 503 after its
+    #    connect retries (~20s), failing whichever test runs first.
+    for deployment_name, route_url in routes.items():
+        logger.info("Re-probing %s after restart", deployment_name)
+        probe_until_stable(route_url, probe)
+
+
+def probe_until_stable(
+    route_url: str,
+    probe: ReadinessProbe,
+    *,
+    successes: int = 3,
+    interval: float = 2.0,
+    max_attempts: int = 30,
+) -> None:
+    """Probe until `successes` single-shot probes pass in a row.
+
+    One success is not enough while the router may still rotate the restarted
+    pod's stale endpoint; any failure resets the streak. Raises HealthCheckError
+    when no streak forms within `max_attempts` probes.
+    """
+    streak = 0
+    for attempt in range(1, max_attempts + 1):
+        # health_check wraps only status, connect and timeout errors; a dropped
+        # connection (TransportError) or a non-JSON body (ValueError) is just
+        # as transient here.
+        try:
+            probe_agent(route_url, probe, retries=1)
+            streak += 1
+        except (
+            HealthCheckError,
+            AssertionError,
+            httpx.TransportError,
+            ValueError,
+        ) as exc:
+            logger.info("Probe %d of %s failed: %s", attempt, route_url, exc)
+            streak = 0
+        if streak >= successes:
+            return
+        time.sleep(interval)
+    raise HealthCheckError(route_url, max_attempts)
 
 
 def build_env_map_for(
@@ -359,10 +407,14 @@ def run_deploy(targets: list[AgentTarget], workers: int) -> int:
             logger.info("Deployed %s", target.agent_id)
         except Exception as exc:
             stop.set()
-            try:
-                remove_env_file(target.agent_dir)
-            except Exception:
-                logger.debug("Could not clean up .env for %s", target.agent_id)
+            # A recorded agent's .env belongs to --undeploy, which removes it.
+            # Removing it here too would restore a stashed original, then let
+            # undeploy delete that original.
+            if target.agent_id not in record.read():
+                try:
+                    remove_env_file(target.agent_dir)
+                except Exception:
+                    logger.debug("Could not clean up .env for %s", target.agent_id)
             with failures_lock:
                 failures.append((target.agent_id, exc))
             logger.error("FAILED %s: %s", target.agent_id, exc)

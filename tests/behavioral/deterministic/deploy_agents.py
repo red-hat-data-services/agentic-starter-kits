@@ -48,6 +48,7 @@ if str(_TESTS_DIR) not in sys.path:
     sys.path.insert(0, str(_TESTS_DIR))
 
 from integration.utils import (  # noqa: E402
+    HealthCheckError,
     MakeTargetError,
     RouteNotFoundError,
     _redact,
@@ -1051,6 +1052,7 @@ __all__ = [
     "REPO_ROOT",
     "DeploymentModelError",
     "HardcodedTokenError",
+    "HealthCheckError",
     "MLflowConfigError",
     "MakeTargetError",
     "MissingEnvError",

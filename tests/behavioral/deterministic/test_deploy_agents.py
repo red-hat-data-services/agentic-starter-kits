@@ -6,6 +6,7 @@ from pathlib import Path
 
 import deploy_agents
 import deploy_btest_agents
+import httpx
 import pytest
 from deploy_agents import (
     EXCLUDED_AGENTS,
@@ -637,6 +638,243 @@ def test_deploy_agent_waits_for_the_rollout_before_probing(monkeypatch) -> None:
         "oc:rollout status",
         "route:langgraph-react-agent",
     ]
+
+
+def test_deploy_one_reprobes_the_route_after_the_token_restart(
+    monkeypatch, tmp_path: Path
+) -> None:
+    # The token refresh rolls the pod. Until the router drops the old pod's IP,
+    # a request can land on the dead endpoint and come back as the router's
+    # HTML 503 after its connect retries (~20s). QG7 hit this on the first test
+    # of three runs, so the route must answer again before the tests start.
+    calls: list[str] = []
+
+    def rec(tag):
+        return lambda *a, **k: calls.append(tag)
+
+    monkeypatch.setattr(deploy_btest_agents, "load_agent_name", lambda d: "agent")
+    monkeypatch.setattr(deploy_btest_agents, "build_env_map_for", lambda *a: {})
+    monkeypatch.setattr(deploy_btest_agents, "write_env_file", rec("env"))
+    monkeypatch.setattr(
+        deploy_btest_agents,
+        "deploy_agent",
+        lambda *a, **k: {"agent-a": "https://a", "agent-b": "https://b"},
+    )
+    monkeypatch.setattr(
+        deploy_btest_agents,
+        "readiness_probe",
+        lambda d: deploy_agents.ReadinessProbe("/health", None),
+    )
+    monkeypatch.setattr(
+        deploy_btest_agents,
+        "probe_agent",
+        lambda url, probe: calls.append(f"probe:{url}"),
+    )
+    monkeypatch.setattr(
+        deploy_btest_agents,
+        "probe_until_stable",
+        lambda url, probe: calls.append(f"stable:{url}"),
+    )
+    monkeypatch.setattr(deploy_btest_agents, "verify_tracing_enabled", rec("tracing"))
+    monkeypatch.setattr(deploy_btest_agents, "refresh_mlflow_token", rec("refresh"))
+
+    target = AgentTarget(
+        agent_id="x/templates/agent",
+        url_env_var="AGENT_URL",
+        deployment_name="agent-a",
+        namespace="ci-testing",
+        agent_dir=tmp_path,
+    )
+    deploy_btest_agents._deploy_one(
+        target,
+        namespace="ci-testing",
+        tracking_uri="https://mlflow",
+        token="t",
+        record=deploy_btest_agents._DeployedRecord(tmp_path / "deployed.txt"),
+    )
+
+    assert calls == [
+        "env",
+        "probe:https://a",
+        "probe:https://b",
+        "tracing",
+        "refresh",
+        "stable:https://a",
+        "stable:https://b",
+    ]
+
+
+def _stub_probe_outcomes(monkeypatch, outcomes: list[bool]) -> list[int]:
+    """probe_agent succeeds or raises per `outcomes`; returns its retries args."""
+    seen: list[int] = []
+    pending = iter(outcomes)
+
+    def fake_probe_agent(url, probe, *, retries):
+        seen.append(retries)
+        if not next(pending):
+            raise deploy_btest_agents.HealthCheckError(url, retries)
+        return {"status": "healthy"}
+
+    monkeypatch.setattr(deploy_btest_agents, "probe_agent", fake_probe_agent)
+    monkeypatch.setattr(deploy_btest_agents.time, "sleep", lambda s: None)
+    return seen
+
+
+def test_probe_until_stable_resets_the_streak_on_a_failure(monkeypatch) -> None:
+    # A router still rotating a stale endpoint answers some probes and drops
+    # others; one success is not proof the route is settled.
+    seen = _stub_probe_outcomes(monkeypatch, [True, True, False, True, True, True])
+
+    deploy_btest_agents.probe_until_stable("https://a", None, successes=3)
+
+    assert len(seen) == 6
+    assert set(seen) == {1}
+
+
+def test_probe_until_stable_needs_exactly_the_streak_length(monkeypatch) -> None:
+    seen = _stub_probe_outcomes(monkeypatch, [True, True, True, True])
+
+    deploy_btest_agents.probe_until_stable("https://a", None, successes=3)
+
+    assert len(seen) == 3
+
+
+def test_probe_until_stable_treats_an_unhealthy_payload_as_a_failure(
+    monkeypatch,
+) -> None:
+    # The route answers but /health is not "healthy" yet (probe.check raises).
+    calls: list[str] = []
+
+    def fake_probe_agent(url, probe, *, retries):
+        calls.append(url)
+        if len(calls) == 1:
+            raise AssertionError("/health status is 'starting', not 'healthy'")
+        return {"status": "healthy"}
+
+    monkeypatch.setattr(deploy_btest_agents, "probe_agent", fake_probe_agent)
+    monkeypatch.setattr(deploy_btest_agents.time, "sleep", lambda s: None)
+
+    deploy_btest_agents.probe_until_stable("https://a", None, successes=2)
+
+    assert len(calls) == 3
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        httpx.RemoteProtocolError("Server disconnected without sending a response"),
+        httpx.ReadError("Connection reset by peer"),
+        json.JSONDecodeError("Expecting value", "<html>", 0),
+    ],
+    ids=["remote-protocol", "read", "non-json-body"],
+)
+def test_probe_until_stable_resets_the_streak_on_other_transient_errors(
+    monkeypatch, error: Exception
+) -> None:
+    # health_check only wraps HTTPStatusError, ConnectError and TimeoutException;
+    # a dropped connection or an HTML 200 body from a rotating endpoint escapes
+    # it unwrapped and must reset the streak, not abort the deploy.
+    calls: list[str] = []
+
+    def fake_probe_agent(url, probe, *, retries):
+        calls.append(url)
+        if len(calls) == 2:
+            raise error
+        return {"status": "healthy"}
+
+    monkeypatch.setattr(deploy_btest_agents, "probe_agent", fake_probe_agent)
+    monkeypatch.setattr(deploy_btest_agents.time, "sleep", lambda s: None)
+
+    deploy_btest_agents.probe_until_stable("https://a", None, successes=2)
+
+    assert len(calls) == 4
+
+
+def test_probe_until_stable_gives_up_after_max_attempts(monkeypatch) -> None:
+    seen = _stub_probe_outcomes(monkeypatch, [True, False] * 5)
+
+    with pytest.raises(deploy_btest_agents.HealthCheckError, match="https://a"):
+        deploy_btest_agents.probe_until_stable(
+            "https://a", None, successes=2, max_attempts=10
+        )
+    assert len(seen) == 10
+
+
+def _env_agent(tmp_path: Path, name: str) -> AgentTarget:
+    """An agent dir holding a developer's own .env."""
+    agent_dir = tmp_path / name
+    agent_dir.mkdir()
+    (agent_dir / ".env").write_text(f"MINE={name}\n", encoding="utf-8")
+    return AgentTarget(
+        agent_id=f"x/templates/{name}",
+        url_env_var="AGENT_URL",
+        deployment_name=name,
+        namespace="ci-testing",
+        agent_dir=agent_dir,
+    )
+
+
+def _stub_cluster(monkeypatch, **overrides) -> None:
+    stubs = {
+        "current_namespace": lambda: "ci-testing",
+        "ensure_mlflow_namespace_label": lambda ns: True,
+        "resolve_mlflow_tracking_uri": lambda ns: "https://mlflow",
+        "oc_token": lambda: "t",
+        "is_flow_import": lambda d: False,
+        "load_agent_name": lambda d: "agent",
+        "build_env_map_for": lambda *a: {"API_KEY": "k"},
+        "undeploy_agent": lambda d: True,
+        **overrides,
+    }
+    for name, value in stubs.items():
+        monkeypatch.setattr(deploy_btest_agents, name, value)
+
+
+def test_failed_post_restart_probe_keeps_the_developers_env(
+    monkeypatch, tmp_path: Path
+) -> None:
+    # The worker restored the original .env on failure, then --undeploy ran
+    # remove_env_file again for the recorded agent and deleted that original.
+    monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
+    target = _env_agent(tmp_path, "agent")
+
+    def restart_probe_fails(url, probe):
+        raise deploy_btest_agents.HealthCheckError(url, 1)
+
+    _stub_cluster(
+        monkeypatch,
+        deploy_agent=lambda *a, **k: {"agent": "https://a"},
+        readiness_probe=lambda d: deploy_agents.ReadinessProbe("/health", None),
+        probe_agent=lambda url, probe: {"status": "healthy"},
+        verify_tracing_enabled=lambda *a, **k: None,
+        refresh_mlflow_token=lambda *a, **k: [],
+        probe_until_stable=restart_probe_fails,
+    )
+
+    assert deploy_btest_agents.run_deploy([target], workers=1) == 1
+    assert deploy_btest_agents.run_undeploy([target]) == 0
+
+    assert (target.agent_dir / ".env").read_text() == "MINE=agent\n"
+    assert sorted(p.name for p in target.agent_dir.iterdir()) == [".env"]
+
+
+def test_failed_build_still_restores_the_developers_env(
+    monkeypatch, tmp_path: Path
+) -> None:
+    # Nothing was recorded, so --undeploy never sees this agent: the worker
+    # itself has to put the original .env back.
+    monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
+    target = _env_agent(tmp_path, "agent")
+
+    def build_fails(*a, **k):
+        raise RuntimeError("build-openshift failed")
+
+    _stub_cluster(monkeypatch, deploy_agent=build_fails)
+
+    assert deploy_btest_agents.run_deploy([target], workers=1) == 1
+
+    assert (target.agent_dir / ".env").read_text() == "MINE=agent\n"
+    assert sorted(p.name for p in target.agent_dir.iterdir()) == [".env"]
 
 
 def test_agentic_rag_prefers_the_ogx_endpoint() -> None:
