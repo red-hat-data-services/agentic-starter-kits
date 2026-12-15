@@ -3,3 +3,14 @@
 
 [extend]
 useDefault = true
+
+# Literal placeholder API keys used in documentation curl examples
+# (e.g. agents/claude-code MaaS docs). The regexes are anchored and match
+# the extracted secret exactly, so any real key -- or a placeholder with
+# extra characters appended -- is still reported.
+[allowlist]
+description = "Allow placeholder API keys used in documentation examples"
+regexes = [
+  '''^sk-oai-YOUR_API_KEY$''',
+  '''^sk-oai-YOUR-MAAS-API-KEY$''',
+]
