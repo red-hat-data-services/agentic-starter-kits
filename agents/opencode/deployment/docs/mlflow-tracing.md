@@ -4,7 +4,7 @@
 
 MLflow tracing for OpenCode uses the `@mlflow/opencode` plugin, which hooks into OpenCode's `session.idle` events and exports traces to MLflow. It works in both web and CLI modes with zero impact on agent response times.
 
-To validate the tracing stack, the prompt **"build me a tetris game in html and css"** was run through two backends: vLLM directly and OGX routing to vLLM. Both produced the same trace schema.
+To validate the tracing stack, the prompt **"build me a tetris game in html and css"** was run through two backends: vLLM directly and OGX routing to vLLM (OGX was the RHOAI gateway at the time; its public endpoints were removed in RHOAI 3.6 and replaced by the MaaS gateway). Both produced the same trace schema.
 
 ---
 
@@ -70,4 +70,4 @@ The prompt **"What is the capital of France? One word only."** was run 5 times t
 | **vLLM direct** | 0.363s | 0.352s | 0.347s | 0.361s | **0.356s** |
 | **OGX to vLLM** | 0.189s | 0.428s | 0.389s | 0.365s | **0.343s** |
 
-No measurable latency difference. OGX acts as a thin passthrough with no transformation overhead.
+No measurable latency difference. OGX acted as a thin passthrough with no transformation overhead.

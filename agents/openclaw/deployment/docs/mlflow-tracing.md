@@ -144,7 +144,7 @@ Replace every `YOUR-*` placeholder across these files:
 |---|---|
 | `kustomization.yaml` | `YOUR-NAMESPACE` |
 | `rbac.yaml` | `YOUR-MLFLOW-INTEGRATION-CLUSTERROLE` (the name from the prerequisite step above) |
-| `configmap-patch.yaml` | `YOUR-MODEL-ID`, `YOUR-VLLM-OR-OGX-ENDPOINT` |
+| `configmap-patch.yaml` | `YOUR-MODEL-ID`, `YOUR-VLLM-OR-MAAS-ENDPOINT` |
 | `otel-collector-config.yaml` | `YOUR-NAMESPACE` and `YOUR-EXPERIMENT-ID` (set after Step 3) |
 
 Also set `VLLM_API_KEY` and `OPENCLAW_GATEWAY_TOKEN` in `../manifests/01-secret.yaml` — both default to placeholder values.

@@ -36,12 +36,13 @@ metadata:
   annotations:
     opendatahub.io/model-type: generative
     openshift.io/display-name: <SERVICE_NAME>
-    # WARNING: auth is disabled because maas-default-gateway has no OAuth
-    # proxy and no Red Hat Connectivity Link is installed. Any client that
-    # can reach the gateway host can invoke this model and consume GPU
-    # capacity. For production, install Connectivity Link and REMOVE this
-    # annotation to enforce authentication.
-    security.opendatahub.io/enable-auth: 'false'
+    # No security.opendatahub.io/enable-auth annotation: with Red Hat
+    # Connectivity Link installed (MaaS auth), the default UserDefined value
+    # keeps gateway-level Kuadrant auth enforced and clients authenticate
+    # with MaaS API keys (see docs/llm-d-deployment.md "Authentication").
+    # Setting enable-auth: 'false' makes odh-model-controller create a
+    # route-level anonymous AuthPolicy that overrides gateway auth --
+    # unauthenticated inference through the public gateway. Do not set it.
     prometheus.io/path: /metrics
     prometheus.io/port: "8000"
 spec:
@@ -59,8 +60,9 @@ spec:
     # scheduler: {} is REQUIRED — without it, the controller skips
     # creating the scheduler/router deployment and InferencePool
     scheduler: {}
-    # Use maas-default-gateway (no OAuth proxy) instead of
-    # data-science-gateway (which has OAuth and blocks API clients)
+    # Use maas-default-gateway (API-key auth via MaaS) instead of
+    # data-science-gateway (OAuth proxy designed for browser access,
+    # which blocks programmatic API clients)
     gateway:
       refs:
         - name: maas-default-gateway

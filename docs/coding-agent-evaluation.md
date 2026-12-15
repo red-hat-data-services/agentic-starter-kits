@@ -4,7 +4,7 @@ This document surveys existing benchmarks for evaluating coding agents, recommen
 
 The existing evaluation infrastructure in `evals/` covers framework agents (CrewAI, LangGraph) that expose `/chat/completions` HTTP endpoints. Coding agents (OpenClaw, Claude Code, OpenCode) are CLI-based and require a different integration approach — the existing `evals/harness/runner.py` cannot drive them directly. The scorer framework in `evals/harness/scorers/` is reusable, but the runner and benchmark harness need to be purpose-built for coding agent evaluation.
 
-**Core question:** What is the quality delta when running a coding agent on RHOAI (self-hosted via vLLM/OGX) vs. the same agent on its premium subscription?
+**Core question:** What is the quality delta when running a coding agent on RHOAI (self-hosted via vLLM/MaaS gateway) vs. the same agent on its premium subscription?
 
 ## Benchmark Selection
 
@@ -46,7 +46,7 @@ The existing evaluation infrastructure in `evals/` covers framework agents (Crew
 | Axis | Values |
 |---|---|
 | **Agents** | OpenClaw (deployed), Claude Code (in progress), OpenCode (planned -- RHAIRFE-2323) |
-| **Inference backends** | Premium API (Anthropic / OpenAI), vLLM direct, OGX -> vLLM |
+| **Inference backends** | Premium API (Anthropic / OpenAI), vLLM direct, MaaS gateway -> vLLM |
 | **Models** | Frontier (latest Sonnet, latest GPT) for premium API controls. Self-hosted: Qwen/Qwen3.6-27B, nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-NVFP4, google/gemma-4-31B-it, openai/gpt-oss-120b, mistralai/Mistral-Small-4-119B-2603. Pin exact model revisions at eval time. |
 | **Benchmark** | Terminal-Bench v2.0 (primary) |
 
@@ -56,11 +56,11 @@ Not every cell matters equally. The high-value comparisons are:
 
 **Tier 1 -- Quality delta (same agent, different backend):**
 
-| Agent | Premium API | vLLM direct | OGX -> vLLM | What it tells us |
+| Agent | Premium API | vLLM direct | MaaS gateway -> vLLM | What it tells us |
 |---|---|---|---|---|
-| OpenClaw (deployed) | latest GPT (OpenAI) | gpt-oss-120b | gpt-oss-120b via OGX | Baseline — open agent, established pattern |
-| Claude Code (in progress) | latest Sonnet (Anthropic) | gpt-oss-120b | gpt-oss-120b via OGX | Model capability gap + OGX translation fidelity |
-| OpenCode (planned) | latest GPT (OpenAI) | gpt-oss-120b | gpt-oss-120b via OGX | Same, once deployed (RHAIRFE-2323) |
+| OpenClaw (deployed) | latest GPT (OpenAI) | gpt-oss-120b | gpt-oss-120b via MaaS gateway | Baseline — open agent, established pattern |
+| Claude Code (in progress) | latest Sonnet (Anthropic) | gpt-oss-120b | gpt-oss-120b via MaaS gateway | Model capability gap + gateway routing fidelity |
+| OpenCode (planned) | latest GPT (OpenAI) | gpt-oss-120b | gpt-oss-120b via MaaS gateway | Same, once deployed (RHAIRFE-2323) |
 
 These 9 cells answer the core question: "how much quality do I lose going self-hosted?"
 
@@ -103,11 +103,11 @@ A quality drop on RHOAI could come from three sources. The control experiment de
 
 | Source | How to isolate | Control experiment |
 |---|---|---|
-| **Model capability** | Same agent, frontier model vs. self-hosted model, both via direct API | Claude Code + claude-sonnet vs. Claude Code + gpt-oss-120b (both direct, no OGX) |
-| **Inference translation** | Same agent, same model, with vs. without OGX | Claude Code + gpt-oss-120b (vLLM direct) vs. Claude Code + gpt-oss-120b (OGX -> vLLM) |
+| **Model capability** | Same agent, frontier model vs. self-hosted model, both via direct API | Claude Code + claude-sonnet vs. Claude Code + gpt-oss-120b (both direct, no gateway) |
+| **Inference routing** | Same agent, same model, with vs. without the MaaS gateway | Claude Code + gpt-oss-120b (vLLM direct) vs. Claude Code + gpt-oss-120b (MaaS gateway -> vLLM) |
 | **Platform issues** | Same agent, same model, local vs. on-cluster | Claude Code + gpt-oss-120b (local Docker) vs. Claude Code + gpt-oss-120b (OpenShift pod) |
 
-If quality is the same through OGX as through direct vLLM, the translation layer is clean. If it drops, inspect OGX request/response logs for tool-call schema differences.
+If quality is the same through the MaaS gateway as through direct vLLM, the gateway routing is clean. If it drops, inspect gateway request/response logs for tool-call schema differences.
 
 ## Running Against Pod-Deployed Agents
 
@@ -136,7 +136,7 @@ Recommendation: Start with Option C for the initial evaluation (fastest to valid
 - Terminal-Bench v2.0 installed (pip install) -- pin exact version at eval start
 - Agent pods deployed on RHOAI (OpenClaw deployed, Claude Code in progress, OpenCode planned -- RHAIRFE-2323)
 - vLLM serving gpt-oss-120b (already running)
-- OGX deployed and routing (already running)
+- MaaS gateway deployed and routing (already running)
 - Premium API keys for control runs
 - Baseline stability check: run premium API controls 3x to establish variance before claiming quality deltas
 

@@ -4,6 +4,8 @@
 
 Deploy Claude Code as a containerized agent on Red Hat OpenShift AI and wire it up to the MLflow instance running on the same cluster. To validate the full tracing stack, the same prompt, **"build me a tetris game"**, was run through three different backends: Vertex AI (Google Cloud), vLLM directly, and OGX routing to vLLM. In all three cases, MLflow captured the complete session trace including every tool call, token usage, latency, and the full execution waterfall. The sections below document the telemetry investigation, the tracing prototype, and session-level metrics.
 
+> **Historical note:** The OGX results in this document were captured before RHOAI 3.6, which removed OGX's public endpoints in favor of the MaaS gateway (`maas-default-gateway`). The MaaS gateway routes `/v1/messages` natively, and the tracing hook is backend-agnostic, so the same agent-side behavior carries over.
+
 ## Tracing Approaches
 
 There are two ways to wire up MLflow tracing with Claude Code on RHOAI:
@@ -26,11 +28,11 @@ To use the MLflow Claude Code plugin, uncomment Option B in the [Containerfile](
 
 ### Summary
 
-Agent-level instrumentation via `mlflow autolog claude` works out of the box with any backend. Swapping Vertex AI for vLLM or OGX produces the same trace schema with no changes to the tracing setup. If server-side metrics are needed in future (e.g. per-hop latency, routing decisions), those would come from OGX or vLLM emitting their own OTel spans. The Claude Code hook only captures local agent-side data from the Claude Code session file.
+Agent-level instrumentation via `mlflow autolog claude` works out of the box with any backend. Swapping Vertex AI for vLLM or the MaaS gateway produces the same trace schema with no changes to the tracing setup. If server-side metrics are needed in future (e.g. per-hop latency, routing decisions), those would come from the MaaS gateway or vLLM emitting their own OTel spans. The Claude Code hook only captures local agent-side data from the Claude Code session file.
 
 ### OGX Telemetry Capabilities
 
-OGX 1.0.2 emits structured logs per request:
+OGX 1.0.2 (the former RHOAI gateway, since removed in 3.6) emitted structured logs per request:
 
 ```text
 INFO  Using native /v1/messages passthrough
@@ -61,13 +63,13 @@ The spans produced by `mlflow autolog claude` are OTel spans. Every session capt
 | Model | `gpt-oss-120b`, `claude-sonnet-4-5-20250929`, etc. |
 | Status | OK / error |
 
-This works the same whether the backend is Vertex AI, vLLM directly, or OGX to vLLM, using the same Claude Code hook that emits these OTel spans. If server-side OGX spans are needed in the future, they would need to be emitted using a custom exporter.
+This works the same whether the backend is Vertex AI, vLLM directly, or a gateway in front of vLLM, using the same Claude Code hook that emits these OTel spans. If server-side gateway spans are needed in the future, they would need to be emitted using a custom exporter.
 
 > **Privacy note:** Traces capture full prompt and response text, which may contain secrets, PII, or proprietary code. Treat the MLflow experiment store as sensitive data. Apply appropriate access controls, retention policies, and consider redaction if traces are stored long-term.
 
 ### Integration Path
 
-The Claude Code stop hook is the right integration path for agent-level tracing. It captures tool calls, token usage, latency, and session ID out of the box because Claude Code records and writes all of this in its session file, and works the same across Vertex AI, vLLM, and OGX without any changes. If additional server-side metrics are needed (e.g. per-hop vLLM latency, OGX routing decisions), those would require OGX or vLLM to emit their own OTel spans separately.
+The Claude Code stop hook is the right integration path for agent-level tracing. It captures tool calls, token usage, latency, and session ID out of the box because Claude Code records and writes all of this in its session file, and works the same across Vertex AI, vLLM, and the MaaS gateway without any changes. If additional server-side metrics are needed (e.g. per-hop vLLM latency, gateway routing decisions), those would require the MaaS gateway or vLLM to emit their own OTel spans separately.
 
 ---
 
@@ -165,4 +167,4 @@ To measure OGX overhead, the prompt **"What is the capital of France? One word o
 | **OGX to vLLM** | 0.326s | 0.357s | 0.356s | 0.438s | **0.369s** |
 | **vLLM direct** | 0.403s | 0.396s | 0.412s | 0.356s | **0.392s** |
 
-No measurable latency difference. OGX acts as a thin passthrough to vLLM's `/v1/messages` endpoint with no transformation overhead.
+No measurable latency difference. OGX acted as a thin passthrough to vLLM's `/v1/messages` endpoint with no transformation overhead.

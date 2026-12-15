@@ -16,7 +16,7 @@ OpenClaw relies on models that support structured tool-calling (function calling
 | Model | Provider | Tool-Calling | Tested | Notes |
 |-------|----------|:------------:|:------:|-------|
 | **Qwen2.5-0.5B-Instruct** | vLLM (cluster) | Working | 2026-10-08 | `--tool-call-parser hermes --enable-auto-tool-choice` required. Small model used to validate the deployment and tracing path, not a recommendation for production tool-calling quality. |
-| **gpt-oss-120b** | OGX to vLLM | Working | 2026-10-08 | Routed through the OGX gateway; `openai` parser family. |
+| **gpt-oss-120b** | OGX to vLLM (former gateway) | Working | 2026-10-08 | Routed through the OGX gateway (public endpoints removed in RHOAI 3.6, replaced by the MaaS gateway); `openai` parser family. |
 | **gpt-oss-20b** | vLLM (cluster) | Working | 2026-04-13 | `--tool-call-parser openai --enable-auto-tool-choice` flags required |
 | **qwen2.5:7b** | Ollama (local) | Working | 2026-04-13 | Best local option for 32GB machines (~8GB RAM) |
 | **qwen3.5:27b** | Ollama (local) | Working | 2026-04-13 | Tools work, but 41GB RAM usage makes it impractical locally |

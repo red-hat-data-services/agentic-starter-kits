@@ -13,4 +13,4 @@ For the full deployment guide, see the [Claude Code on OpenShift README](../READ
 | `deployment.yaml` | Anthropic API deployment (Option A) |
 | `deployment-vertex.yaml` | Google Vertex AI deployment (Option B) |
 | `deployment-vllm.yaml` | vLLM direct deployment (Option C) |
-| `deployment-ogx-vllm.yaml` | vLLM via OGX gateway deployment (Option D) |
+| `deployment-maas-vllm.yaml` | vLLM via MaaS gateway deployment (Option D) |

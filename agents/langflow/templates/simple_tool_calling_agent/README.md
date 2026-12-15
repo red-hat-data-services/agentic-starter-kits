@@ -79,15 +79,6 @@ The default model is `qwen2.5:7b`. To use a different model, pass `MODEL=`:
 make ollama
 ```
 
-### Run OGX server
-
-> **Keep this terminal open** – the server needs to keep running.
-> You should see output indicating the server started on `http://localhost:8321`.
-
-```bash
-make ogx-server
-```
-
 ### Run the Langflow stack
 
 > **Keep this terminal open** – the stack needs to keep running.
@@ -127,21 +118,21 @@ Configure the flow components:
 
 | Component        | Field      | Value                                     |
 |------------------|------------|-------------------------------------------|
-| KServe vLLM      | api_base   | `http://host.containers.internal:8321/v1`   |
-| KServe vLLM      | model_name | ollama/qwen2.5:7b                         |
+| KServe vLLM      | api_base   | `http://host.containers.internal:11434/v1`   |
+| KServe vLLM      | model_name | qwen2.5:7b                                |
 | KServe vLLM      | api_key    | not-needed-for-local-development          |
 | NPS Search Parks | api_key    | Get one free at `https://developer.nps.gov` |
 | NPS Park Alerts  | api_key    | Same NPS key as above                     |
 
 ### Pointing to a locally hosted model
 
-See [Local Development](../../../../docs/local-development.md) for Ollama + OGX setup for local model serving.
+See [Local Development](../../../../docs/local-development.md) for Ollama setup for local model serving.
 
 **Notes:**
 
-- `api_base` — use `host.containers.internal` instead of `localhost` so containerized Langflow can reach OGX
-  running on the host
-- `api_key` — OGX doesn't require authentication, so any non-empty string works
+- `api_base` — use `host.containers.internal` instead of `localhost` so containerized Langflow can reach Ollama
+  running on the host. Ollama serves its OpenAI-compatible API directly on port `11434`
+- `api_key` — the local Ollama endpoint doesn't require authentication, so any non-empty string works
 - `model_name` — not all models handle tool calling well. `qwen2.5:7b` and `llama3.1:8b` are known to work
 
 ### Pointing to a remotely hosted model
@@ -186,7 +177,7 @@ make clean       # stop services, remove all data
 ## Deploying to Cluster
 
 There is nothing to build or deploy — no Dockerfiles, no Helm charts, no k8s manifests. This agent assumes Langflow,
-Langfuse, and an LLM (OGX/KServe) are already running on the cluster. You just import the flow JSON into the
+Langfuse, and an LLM (RHOAI MaaS gateway/KServe) are already running on the cluster. You just import the flow JSON into the
 existing Langflow instance and configure it.
 
 ### Login to OC
@@ -197,15 +188,15 @@ oc login -u "login" -p "password" https://super-link-to-cluster:111
 
 ### Finding cluster endpoints
 
-Reach out to your cluster admin for the Langflow URL and OGX endpoint/model names. If you have `oc` CLI access,
+Reach out to your cluster admin for the Langflow URL and MaaS gateway endpoint/model names. If you have `oc` CLI access,
 you can find them yourself:
 
 ```bash
 # Langflow UI URL
 oc get routes --all-namespaces | grep langflow
 
-# OGX URL
-oc get routes --all-namespaces | grep ogx
+# RHOAI MaaS gateway URL
+oc get routes --all-namespaces | grep maas
 
 # KServe model (internal endpoint + model name)
 oc get inferenceservice --all-namespaces
@@ -216,15 +207,15 @@ oc get inferenceservice --all-namespaces
 1. Open the Langflow UI on your cluster
 2. Import `flows/outdoor-activity-agent.json`
 3. Configure the flow components:
-    - **KServe vLLM**: set `api_base` and `model_name`. You can connect through OGX or directly to KServe:
+    - **KServe vLLM**: set `api_base` and `model_name`. You can connect through the RHOAI MaaS gateway or directly to KServe:
 
       | Option | api_base | model_name |
       |--------|----------|------------|
-      | Via OGX (external route) | `https://<ogx-route-host>/v1` | vllm//mnt/models |
-      | Via OGX (internal) | `http://ogx-service.<namespace>.svc.cluster.local:8321/v1` | vllm//mnt/models |
+      | Via MaaS gateway (external route) | `https://maas-default-gateway-openshift-ingress.apps.<cluster-domain>/v1` | publishers/redhat-ods-applications/models/qwen/Qwen2.5-0.5B-Instruct |
       | Direct to KServe (internal) | `http://<model>-predictor.<namespace>.svc.cluster.local:8080/v1` | /mnt/models |
 
-      Use the external route if Langflow can't reach OGX internally (network policy). Use `oc get routes` and
+      Use the MaaS gateway (the supported public entrypoint) by default; connect directly to KServe only when Langflow
+      runs in the same cluster and can reach in-cluster services. Use `oc get routes` and
       `oc get inferenceservice` to find the actual hostnames and namespaces.
     - **NPS Search Parks**: set `api_key` (get one free at <https://developer.nps.gov>)
     - **NPS Park Alerts**: set `api_key` (same NPS key)

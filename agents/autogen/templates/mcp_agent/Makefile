@@ -15,7 +15,7 @@ STAGE_BUILD_CONTEXT = \
 	if [ -d ./images ]; then cp -r ./images/. "$$BUILD_CONTEXT"/images/; fi && \
 	mkdir -p "$$BUILD_CONTEXT"/components && cp -r ../../../../components/auth "$$BUILD_CONTEXT"/components/auth
 
-.PHONY: init env ollama ogx-server run-app run-app-fresh run-mcp interact-mcp build push build-openshift deploy deploy-mcp undeploy undeploy-mcp test test-integration dry-run dry-run-mcp help
+.PHONY: init env ollama run-app run-app-fresh run-mcp interact-mcp build push build-openshift deploy deploy-mcp undeploy undeploy-mcp test test-integration dry-run dry-run-mcp help
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-12s %s\n", $$1, $$2}'
@@ -30,7 +30,7 @@ env: ## Create venv and install dependencies
 	  echo "" && \
 	  echo "Done. Next steps:" && \
 	  echo "  make ollama       # install Ollama and pull models" && \
-	  echo "  make ogx-server   # start OGX server"
+	  echo "  make run-app      # start the agent"
 
 ollama: ## Install Ollama, start it, and pull models
 	@if command -v ollama >/dev/null 2>&1; then \
@@ -56,20 +56,7 @@ ollama: ## Install Ollama, start it, and pull models
 	  echo "==> Pulling $(MODEL)..." && \
 	  ollama pull $(MODEL) && \
 	  echo "" && \
-	  echo "Done. Run 'make ogx-server' to start the OGX server."
-
-ogx-server: ## Install OGX and start OGX server
-	@[ -f .env ] || { echo "ERROR: .env not found — run 'make init' first"; exit 1; }
-	@[ -d .venv ] || { echo "ERROR: .venv not found — run 'make env' first"; exit 1; }
-	@source .venv/bin/activate && \
-	  echo "==> Installing OGX..." && \
-	  uv pip install "ogx[starter]==1.1.0" "ogx-api==1.1.0" ollama "pymilvus==2.6.9" "milvus-lite>=2.5.1" "setuptools>=80.9.0,<82.0.0" "chardet>=7.1.0" "pypdf>=6.9.0" && \
-	  set -a && source .env && set +a && \
-	  mkdir -p ../../../../milvus_data && \
-	  echo "==> Killing any existing process on port 8321..." && \
-	  lsof -ti:8321 | xargs kill -9 2>/dev/null; true && \
-	  echo "==> Starting OGX server on port 8321..." && \
-	  ogx run ../../../../run_ogx_server.yaml
+	  echo "Done. Run 'make run-app' to start the agent."
 
 run-app: ## Run agent locally with hot-reload
 	@[ -f .env ] || { echo "ERROR: .env not found — run 'make init' first"; exit 1; }

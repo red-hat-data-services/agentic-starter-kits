@@ -8,7 +8,7 @@ OpenCode is an AI-powered coding assistant. This implementation wraps OpenCode w
 
 - **Service discovery** via A2A agent card endpoint
 - **Standardized configuration** using LLM_* environment variables
-- **Multi-provider support** (direct vLLM, OGX, OpenAI, etc.)
+- **Multi-provider support** (direct vLLM, MaaS gateway, OpenAI, etc.)
 
 ## Architecture
 
@@ -31,7 +31,7 @@ OpenCode is an AI-powered coding assistant. This implementation wraps OpenCode w
 └─────────────────┼────────────────────────────┘
                   │
                   ▼
-          LLM_API_BASE (vLLM, OGX, etc.)
+          LLM_API_BASE (vLLM, MaaS gateway, etc.)
 ```
 
 ### Components
@@ -50,7 +50,7 @@ OpenCode is an AI-powered coding assistant. This implementation wraps OpenCode w
 
 4. **Kubernetes Template** (`opencode-a2a-template.yaml`)
    - OpenShift Template for deployment
-   - Supports multiple deployment variants (direct vLLM, OGX, OpenAI, etc.)
+   - Supports multiple deployment variants (direct vLLM, MaaS gateway, OpenAI, etc.)
 
 ## Environment Variables
 
@@ -58,7 +58,7 @@ The deployment uses the following LLM configuration variables:
 
 | Variable           | Description                                              | Required | Default    |
 |--------------------|----------------------------------------------------------|----------|------------|
-| `LLM_PROVIDER`     | Provider name (vllm, ogx, openai, etc.)                  | No       | `vllm`     |
+| `LLM_PROVIDER`     | Provider name (vllm, maas, openai, etc.)                 | No       | `vllm`     |
 | `LLM_API_BASE`     | LLM API endpoint (e.g., `https://api.openai.com/v1`)     | Yes      | -          |
 | `LLM_MODEL`        | Model identifier (e.g., `gpt-4o`, `gpt-oss-120b`)        | Yes      | -          |
 | `LLM_API_KEY`      | API key for the LLM provider                             | No       | -          |
@@ -68,7 +68,7 @@ The deployment uses the following LLM configuration variables:
 ### Provider-Specific Model Naming
 
 - **Direct vLLM**: Use model name only (e.g., `LLM_MODEL=gpt-oss-120b`)
-- **Through OGX**: Use provider/model format (e.g., `LLM_MODEL=vllm/gpt-oss-120b`)
+- **Through the MaaS gateway**: Use the canonical model ID (e.g., `LLM_MODEL=publishers/redhat-ods-applications/models/qwen/Qwen2.5-0.5B-Instruct`)
 - **OpenAI**: Use OpenAI model names (e.g., `LLM_MODEL=gpt-4o`)
 
 ## Deployment
@@ -154,19 +154,20 @@ oc process -f opencode-a2a-template.yaml \
   | oc apply -f -
 ```
 
-#### Option 2: Through OGX
+#### Option 2: Through the MaaS gateway
 
 ```bash
 oc process -f opencode-a2a-template.yaml \
   -p NAMESPACE=your-namespace \
   -p IMAGE=image-registry.openshift-image-registry.svc:5000/your-namespace/opencode-a2a:latest \
-  -p LLM_PROVIDER=ogx \
-  -p LLM_API_BASE=http://ogx-service.namespace.svc.cluster.local:8321/v1 \
-  -p LLM_MODEL=vllm/gpt-oss-120b \
+  -p LLM_PROVIDER=maas \
+  -p LLM_API_BASE=https://maas-default-gateway-openshift-ingress.apps.YOUR-CLUSTER-DOMAIN/v1 \
+  -p LLM_MODEL=publishers/redhat-ods-applications/models/qwen/Qwen2.5-0.5B-Instruct \
+  -p LLM_API_KEY_SECRET=maas-api-key \
   | oc apply -f -
 ```
 
-Note: OGX namespaces models by provider, so use `provider/model` format.
+Note: The MaaS gateway requires a MaaS API key (`sk-oai-...`) — create a Secret named per `LLM_API_KEY_SECRET` with the key under `api-key`. The gateway serves canonical `publishers/...` model IDs; use the exact ID returned by `GET /v1/models`.
 
 #### Option 3: OpenAI API
 
@@ -261,8 +262,8 @@ oc logs -n your-namespace deployment/opencode-a2a --tail=50
 # vLLM logs (if direct connection)
 oc logs -n vllm-namespace deployment/vllm --tail=50
 
-# OGX logs (if using OGX)
-oc logs -n ogx-namespace deployment/ogx --tail=50
+# MaaS gateway (if using the maas provider): requests are visible in the
+# backing llm-d/vLLM inference pods in the model serving namespace
 ```
 
 ## Configuration Details

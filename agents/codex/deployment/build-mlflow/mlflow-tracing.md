@@ -251,9 +251,9 @@ The `mlflow-codex setup --non-interactive` command writes to the project-level c
 
 Qwen3-8B via vLLM did not reliably generate tool calls in `codex exec` mode, producing single-span traces. Qwen3.6-27B (served via `docker.io/vllm/vllm-openai:v0.25.1` with `--tool-call-parser qwen3_coder --tensor-parallel-size 2`) is the current recommended model for multi-span traces with tool call child spans.
 
-### OGX Backend Comparison
+### MaaS Gateway Comparison (deferred)
 
-OGX endpoints were not available in the test namespace. The vLLM-direct path was validated end-to-end. OGX comparison is deferred to when an OGX endpoint is deployed in a namespace with MLflow tracing configured. The trace schema is backend-agnostic — `@mlflow/codex` captures traces at the Codex CLI level, not the inference backend level.
+The former OGX gateway's public endpoints were removed in RHOAI 3.6, so a gateway comparison is moot and deferred to MaaS gateway testing. The vLLM-direct path was validated end-to-end. The trace schema is backend-agnostic — `@mlflow/codex` captures traces at the Codex CLI level, not the inference backend level.
 
 ## Files
 

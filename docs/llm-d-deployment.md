@@ -22,7 +22,7 @@ llm-d is a **routing and orchestration layer**, not a model-sharding tool. Each 
 | **Messages API** | The gateway routes `/v1/messages` — vLLM's Anthropic-compatible API — alongside the OpenAI-compatible endpoints. Works with Anthropic SDK clients. |
 | **Batch inference (GA)** | The llm-d batch gateway provides OpenAI-compatible `/v1/batches` and `/v1/files` for asynchronous, fire-and-forget workloads, enabled via the `aigateway` DSC component. |
 | **Tool-calling model validation** | Red Hat validates tool-calling models (e.g., GLM, Kimi, Inkling-Small families via BFCL v4). Serving a tool-calling model requires the right vLLM `--tool-call-parser` — see [tool calling](#tool-calling). |
-| **MaaS multi-tenancy** | Models are additionally served under tenant-scoped paths: `/publishers/<namespace>/models/<model>/v1/...`. MaaS configuration moved from `kserve.modelsAsService` to the `aigateway.modelsAsService` DSC component. |
+| **MaaS multi-tenancy** | Models are additionally addressable under publisher (tenant) model IDs: `publishers/<namespace>/models/<model>`, as returned by `GET /v1/models`. MaaS configuration moved from `kserve.modelsAsService` to the `aigateway.modelsAsService` DSC component. |
 | **GatewayConfig CRD** | Gateways are managed declaratively via the `GatewayConfig` custom resource (`services.platform.opendatahub.io/v1alpha1`). |
 
 ## Prerequisites
@@ -34,7 +34,7 @@ llm-d is a **routing and orchestration layer**, not a model-sharding tool. Each 
 | **NFD Operator** | Node Feature Discovery — detects GPU hardware. Create a `NodeFeatureDiscovery` instance after installing. |
 | **NVIDIA GPU Operator** | Installs drivers and device plugins. Create a `ClusterPolicy` after installing. Note: it taints GPU nodes with `nvidia.com/gpu=true:NoSchedule` — your workload needs a matching toleration (included in the template). |
 | **AI Gateway component** | MaaS gateway and (optionally) batch gateway, enabled in the DataScienceCluster (see below) |
-| **Red Hat Connectivity Link** | *Optional* — provides Kuadrant/Authorino auth. Without it, gateway auth is disabled via the `security.opendatahub.io/enable-auth: 'false'` annotation (as in this guide). **Warning:** in that configuration, any client that can reach the gateway host can invoke the model and consume GPU capacity — fine for isolated development clusters only. Install Connectivity Link and drop the annotation for production — and verify that Connectivity Link rejects unauthenticated requests before exposing the gateway. |
+| **Red Hat Connectivity Link** | Provides Kuadrant/Authorino auth for the MaaS gateway. Install it and enable MaaS *before* exposing models publicly — see [Authentication](#authentication). Clients then authenticate with MaaS API keys (`sk-oai-…`). **Do not** set `security.opendatahub.io/enable-auth: 'false'` on the LLMInferenceService: on 3.6 that makes odh-model-controller create a route-level anonymous Kuadrant AuthPolicy that overrides gateway auth, silently opening **unauthenticated** inference through the public gateway. |
 | **Red Hat registry pull secret** | Access to `registry.redhat.io` for vLLM images |
 
 ### Enable the AI Gateway component
@@ -95,6 +95,67 @@ Without it, `maas-controller` logs repeat
 Gateway must exist before enabling MaaS platform reconcile` and any
 `LLMInferenceService` referencing the gateway stays unready.
 
+## Authentication
+
+The MaaS gateway enforces authentication at the gateway level (Kuadrant +
+Authorino, deployed by Red Hat Connectivity Link). Two credential types are
+accepted:
+
+| Credential | Format | Obtained by | Use |
+|------------|--------|-------------|-----|
+| MaaS API key | `sk-oai-…` | `POST /maas-api/v1/api-keys` with an OpenShift token | API clients (kits, CI) — the canonical choice |
+| OpenShift token | OAuth bearer | `oc whoami -t` | cluster-admin/ops workflows |
+
+Requests without a credential get `401`; invalid keys get `401`/`403`. Keys are
+rate-limited by the token budget of the MaaSSubscription they are bound to.
+
+### Create a MaaS API key
+
+```bash
+GATEWAY_HOST=$(oc get route maas-default-gateway -n openshift-ingress \
+  -o jsonpath='{.spec.host}')
+
+curl -sk -X POST \
+  -H "Authorization: Bearer $(oc whoami -t)" \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"my-key","expiresIn":"24h","subscription":"<SUBSCRIPTION>"}' \
+  "https://${GATEWAY_HOST}/maas-api/v1/api-keys"
+# → {"key":"sk-oai-…"}   — store it; it is not retrievable later
+```
+
+`<SUBSCRIPTION>` names a `MaaSSubscription` (e.g. a free-tier one) that caps
+the key's token budget. With no subscription of your own, ask your cluster
+operator which to use.
+
+Full MaaS enablement (RHCL, Kuadrant, PostgreSQL, subscriptions) is covered by
+the [MaaS guide](https://rh-aiservices-bu.github.io/rhoai-maas-guide/) — this
+page only needs it working and `ModelsAsAServiceReady=True`:
+
+```bash
+oc get dsc default-dsc -o jsonpath='{.status.components.aigateway.conditions}'
+```
+
+> **Warning:** never set `security.opendatahub.io/enable-auth: 'false'` on the
+> LLMInferenceService when MaaS auth is in place. The annotation makes
+> odh-model-controller deploy a route-level *anonymous* AuthPolicy that
+> overrides the gateway policy — requests then succeed with **no credential at
+> all**, including through the public Route. The template in this repo
+> deliberately omits the annotation.
+
+### Client coordinates
+
+```bash
+BASE_URL=https://<GATEWAY_HOST>/v1
+API_KEY=sk-oai-…   # MaaS API key
+MODEL_ID=publishers/<namespace>/models/<MODEL_NAME>   # canonical form from GET /v1/models
+```
+
+The canonical model ID (returned by `GET /v1/models`) is the
+`publishers/<namespace>/models/<model>` form. API-key-authenticated clients
+must use the `/v1/*` endpoints with this model ID; the
+`/<namespace>/<SERVICE_NAME>/v1/*` service paths are for OpenShift-token
+authentication (SubjectAccessReview against the namespace).
+
 ## Configuration Reference
 
 The following values are specific to your environment. Replace all `<PLACEHOLDER>` values in the commands and YAML files below with your own.
@@ -112,7 +173,7 @@ The following values are specific to your environment. Replace all `<PLACEHOLDER
 | `<PULL_SECRET_NAME>` | Name of the pull secret in the cluster | `my-pull-secret` |
 | `<VLLM_IMAGE>` | vLLM container image — see the [vLLM image note](#vllm-image-requirements) below | `registry.redhat.io/rhaii/vllm-cuda-rhel9@sha256:...` |
 | `<GATEWAY_HOST>` | The external Route hostname from [Create the MaaS gateway](#create-the-maas-gateway), or your existing gateway endpoint | `maas-default-gateway-openshift-ingress.apps.example.com` |
-| `<OGX_ROUTE>` | OGX external route hostname (if using OGX) | `ogx-route-redhat-ods-applications.apps.example.com` |
+| `<SUBSCRIPTION>` | MaaSSubscription binding your API key's token budget | `qwen-free` |
 | `<SERVICE_NAME>` | LLMInferenceService name | `my-model-llmd` |
 
 ## Recommended Models
@@ -191,7 +252,7 @@ oc get llminferenceserviceconfigs -n redhat-ods-applications
 Key points:
 
 - **`spec.router.scheduler: {}` must be explicitly set.** Without it, the controller skips scheduler/router creation and you get vLLM pods but no intelligent routing.
-- **Gateway choice:** The template uses `maas-default-gateway` instead of `data-science-gateway`. The `data-science-gateway` has an OAuth proxy designed for browser access, which blocks programmatic API calls. The `maas-default-gateway` has no OAuth proxy and is suitable for API clients like OGX.
+- **Gateway choice:** The template uses `maas-default-gateway` instead of `data-science-gateway`. The `data-science-gateway` has an OAuth proxy designed for browser access, which blocks programmatic API calls. The `maas-default-gateway` authenticates API clients with MaaS API keys (see [Authentication](#authentication)).
 - **GPU taint:** The template includes a toleration for the `nvidia.com/gpu=true:NoSchedule` taint applied by the NVIDIA GPU Operator.
 
 ## Step 4: Create Network Policies
@@ -204,15 +265,21 @@ oc apply -f infrastructure/llm-d/network-policies.yaml
 
 See [`infrastructure/llm-d/network-policies.yaml`](../infrastructure/llm-d/network-policies.yaml) for details.
 
-## Step 5: Configure OGX (Optional)
+## Step 5: Point clients at the gateway
 
-If integrating with OGX, set these environment variables in your OGX deployment:
+Every kit or client that speaks an OpenAI-compatible API can use the gateway
+directly — no intermediary server is needed anymore. In RHOAI 3.5 and earlier
+this step configured an OGX server as a translation layer in front of vLLM;
+OGX's public endpoints were removed in 3.6 (it is now an internal-only
+backend) and the MaaS gateway is the supported public entrypoint.
+
+Set these environment variables (the shared kit contract):
 
 | Variable | Value | Notes |
 |----------|-------|-------|
-| `VLLM_URL` | `https://<GATEWAY_HOST>/redhat-ods-applications/<SERVICE_NAME>/v1` | Must end with `/v1` — the OpenAI SDK appends `/models`, `/chat/completions`, etc. to this base URL |
-| `VLLM_TLS_VERIFY` | `false` | Required when using self-signed certs |
-| `VLLM_API_KEY` | *(leave empty)* | Not needed — the maas-default-gateway has no auth |
+| `BASE_URL` | `https://<GATEWAY_HOST>/v1` | Keep the `/v1` suffix — OpenAI SDKs append `/chat/completions`, `/responses`, etc. |
+| `API_KEY` | `sk-oai-…` | MaaS API key — create one in [Authentication](#authentication) |
+| `MODEL_ID` | `publishers/<namespace>/models/<MODEL_NAME>` | Canonical form from `GET /v1/models` |
 
 To find your `<GATEWAY_HOST>`:
 
@@ -222,34 +289,43 @@ oc get route maas-default-gateway -n openshift-ingress -o jsonpath='{.spec.host}
 
 For an existing gateway, use its external endpoint instead.
 
-If deploying OGX in the same namespace with an external route, apply the OGX network policy from `network-policies.yaml` to allow ingress from the OpenShift router.
-
 ## API Surfaces
 
 Each LLMInferenceService is reachable through the auto-created HTTPRoute on
-four API surfaces, plus multi-tenant publisher paths. All examples below use:
+four API surfaces, plus multi-tenant publisher paths. Authenticated with a
+MaaS API key, use the `/v1/*` endpoints with the canonical model ID; all
+examples below use:
 
 ```bash
-GW=https://<GATEWAY_HOST>/redhat-ods-applications/<SERVICE_NAME>
+GW=https://<GATEWAY_HOST>/v1
+AUTH="Authorization: Bearer $API_KEY"        # MaaS API key (sk-oai-…)
+MODEL=publishers/<namespace>/models/<MODEL_NAME>
 ```
+
+The service-scoped paths
+(`https://<GATEWAY_HOST>/<namespace>/<SERVICE_NAME>/v1/...`) also work, but
+only with OpenShift-token authentication — prefer the `/v1` + API key form for
+API clients.
 
 ### Chat completions (OpenAI-compatible)
 
 ```bash
-curl -s $GW/v1/chat/completions \
-  -H "Content-Type: application/json" \
-  -d '{"model":"<MODEL_NAME>","messages":[{"role":"user","content":"Hello"}],"max_tokens":10}'
+curl -s $GW/chat/completions \
+  -H "$AUTH" -H "Content-Type: application/json" \
+  -d "$(jq -n --arg model "$MODEL" \
+    '{model:$model,messages:[{role:"user",content:"Hello"}],max_tokens:10}')"
 ```
 
 ### Completions and Responses API
 
 `/v1/completions` (legacy) and `/v1/responses` (the newer Responses API used
-by OpenAI SDKs and OGX) are routed the same way:
+by OpenAI SDKs) are routed the same way:
 
 ```bash
-curl -s $GW/v1/responses \
-  -H "Content-Type: application/json" \
-  -d '{"model":"<MODEL_NAME>","input":"Who wrote Moby Dick?"}'
+curl -s $GW/responses \
+  -H "$AUTH" -H "Content-Type: application/json" \
+  -d "$(jq -n --arg model "$MODEL" \
+    '{model:$model,input:"Who wrote Moby Dick?"}')"
 ```
 
 ### Messages API (Anthropic-compatible)
@@ -258,10 +334,11 @@ New in RHOAI 3.6: the gateway routes `/v1/messages`, vLLM's
 Anthropic-compatible API, so Anthropic SDK clients work directly:
 
 ```bash
-curl -s $GW/v1/messages \
-  -H "Content-Type: application/json" \
+curl -s $GW/messages \
+  -H "$AUTH" -H "Content-Type: application/json" \
   -H "anthropic-version: 2023-06-01" \
-  -d '{"model":"<MODEL_NAME>","max_tokens":20,"messages":[{"role":"user","content":"Say hello in one word"}]}'
+  -d "$(jq -n --arg model "$MODEL" \
+    '{model:$model,max_tokens:20,messages:[{role:"user",content:"Say hello in one word"}]}')"
 ```
 
 The response is Anthropic-format (`{"type":"message","role":"assistant","content":[{"type":"text",...}]}`).
@@ -292,10 +369,10 @@ without a validated parser, expect degraded or non-functional tool calls —
 test with a simple two-tool request before building on it:
 
 ```bash
-curl -s $GW/v1/chat/completions \
-  -H "Content-Type: application/json" \
-  -d '{
-    "model": "<MODEL_NAME>",
+curl -s $GW/chat/completions \
+  -H "$AUTH" -H "Content-Type: application/json" \
+  -d "$(jq -n --arg model "$MODEL" '{
+    "model": $model,
     "max_tokens": 100,
     "tools": [{
       "type": "function",
@@ -306,7 +383,7 @@ curl -s $GW/v1/chat/completions \
       }
     }],
     "messages": [{"role": "user", "content": "What is the weather in Boston?"}]
-  }'
+  }')"
 ```
 
 A working response contains `choices[0].message.tool_calls` with
@@ -314,26 +391,27 @@ A working response contains `choices[0].message.tool_calls` with
 
 ### Multi-tenant model paths
 
-Every model is also served under publisher (tenant) paths, which is how the
-MaaS multi-tenancy model addresses models across namespaces:
-
-```text
-https://<GATEWAY_HOST>/publishers/<namespace>/models/<MODEL_NAME>/v1/chat/completions
-```
-
-For example:
+Every model is addressable under its publisher (tenant) model ID — the
+`publishers/<namespace>/models/<model>` form returned by `GET /v1/models`:
 
 ```bash
-curl -s https://<GATEWAY_HOST>/publishers/redhat-ods-applications/models/qwen/Qwen2.5-0.5B-Instruct/v1/chat/completions \
-  -H "Content-Type: application/json" \
-  -d '{"model":"qwen/Qwen2.5-0.5B-Instruct","messages":[{"role":"user","content":"hi"}],"max_tokens":5}'
+curl -s $GW/models -H "$AUTH"
+# {"data":[{"id":"publishers/redhat-ods-applications/models/qwen/Qwen2.5-0.5B-Instruct",...}]}
 ```
 
-The model also appears under this publisher name in `/v1/models` output.
-The model name in the path must match `spec.model.name` exactly
+Use that ID in the request body with the `/v1/*` endpoints (this is the
+canonical API-key flow shown in the examples above).
+
+The model name in the ID must match `spec.model.name` exactly
 (case-sensitive) — the examples use `qwen/Qwen2.5-0.5B-Instruct` because
 that is the name the verified deployment sets, while the HuggingFace URI
 is `Qwen/Qwen2.5-0.5B-Instruct`.
+
+> **Note:** you may also see publisher *URL* paths of the form
+> `https://<GATEWAY_HOST>/publishers/<namespace>/models/<model>/v1/...` in
+> MaaS documentation. On RHOAI 3.6.0 these URL paths did not accept either
+> MaaS API keys or OpenShift tokens (verified on RC1); use the publisher
+> model ID with `/v1/*` instead.
 
 ## Batch Inference
 
@@ -343,13 +421,12 @@ workloads (bulk classification, RAG corpus ingestion, nightly summarization).
 Clients upload a JSONL file of requests, create a batch, disconnect, and
 retrieve results when processing completes.
 
-> **Warning:** under the auth-off configuration used in this guide (no
-> Connectivity Link, `security.opendatahub.io/enable-auth: 'false'`), the
-> batch endpoints — file upload (`/v1/files`), job submission
-> (`/v1/batches`), and result download — are reachable by any client that
-> can resolve the gateway host, not just model inference. Treat the
-> gateway host as privileged and move to Connectivity Link auth (remove
-> the annotation) before handling sensitive data or sharing the cluster.
+> **Note:** the batch endpoints — file upload (`/v1/files`), job submission
+> (`/v1/batches`), and result download — are exposed on the same
+> `maas-default-gateway` as model inference and share its authentication
+> (MaaS API keys / OpenShift tokens). Treat the gateway host and API keys as
+> privileged anyway: a valid key can enqueue workloads that consume GPU
+> capacity.
 
 Everything below was verified end-to-end on RHOAI 3.6. Manifests are in
 [`infrastructure/llm-d/`](../infrastructure/llm-d/):
@@ -552,15 +629,17 @@ oc get inferencepool -n redhat-ods-applications
 ### Test inference
 
 ```bash
-# Direct to llm-d gateway
+# Through the MaaS gateway with an API key (canonical client flow)
+curl -s https://<GATEWAY_HOST>/v1/chat/completions \
+  -H "Authorization: Bearer $API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"publishers/<namespace>/models/<MODEL_NAME>","messages":[{"role":"user","content":"Hello"}],"max_tokens":10}'
+
+# With an OpenShift token via the service-scoped path
 curl -s https://<GATEWAY_HOST>/redhat-ods-applications/<SERVICE_NAME>/v1/chat/completions \
+  -H "Authorization: Bearer $(oc whoami -t)" \
   -H "Content-Type: application/json" \
   -d '{"model":"<MODEL_NAME>","messages":[{"role":"user","content":"Hello"}],"max_tokens":10}'
-
-# Through OGX (if configured)
-curl -s https://<OGX_ROUTE>/v1/responses \
-  -H "Content-Type: application/json" \
-  -d '{"model":"<MODEL_NAME>","input":"Who is the president of the United States?"}'
 ```
 
 ### Test traffic distribution
@@ -569,8 +648,9 @@ Use the included test script to validate llm-d's intelligent routing:
 
 ```bash
 uv run --with aiohttp python infrastructure/llm-d/test_distribution.py \
-  --url https://<GATEWAY_HOST>/redhat-ods-applications/<SERVICE_NAME>/v1 \
-  --model <MODEL_NAME>
+  --url https://<GATEWAY_HOST>/v1 \
+  --model publishers/<namespace>/models/<MODEL_NAME> \
+  --api-key "$API_KEY"
 ```
 
 See [`infrastructure/llm-d/test_distribution.py`](../infrastructure/llm-d/test_distribution.py) for details.
@@ -580,10 +660,10 @@ See [`infrastructure/llm-d/test_distribution.py`](../infrastructure/llm-d/test_d
 - **llm-d is a routing/orchestration layer.** Each vLLM instance holds a complete copy of the model. llm-d routes requests intelligently (prefix-cache-aware, queue-based, active-request scoring) rather than round-robin.
 - **LLMInferenceService** is the RHOAI-native way to deploy llm-d. It manages vLLM pods, the scheduler, InferencePool, and HTTPRoutes automatically. In 3.6, use the `v1alpha2` API and `baseRefs` presets instead of hand-writing the vLLM launch command and probes.
 - **`router.scheduler: {}` is still required** in 3.6 — without it you get vLLM pods but no intelligent routing.
-- **Use `maas-default-gateway`** for programmatic/API access. The `data-science-gateway` has an OAuth proxy meant for browser access.
+- **Use `maas-default-gateway`** for programmatic/API access, authenticated with MaaS API keys (see [Authentication](#authentication)). The `data-science-gateway` has an OAuth proxy meant for browser access.
 - **Custom NetworkPolicies are required.** The default RHOAI network policy blocks port 8000, which vLLM uses for serving.
 - **Choose a model that fits on a single GPU.** llm-d does not shard models across GPUs — each replica needs the full model in VRAM. (Disaggregated prefill/decode presets exist in 3.6 for advanced setups.)
 - **Tool calling needs the right parser.** Serve with `--tool-call-parser=<family parser> --enable-auto-tool-choice`; see the [parser table](#tool-calling).
 - **Batch gateway does not provision its dependencies.** Bring your own Redis, PostgreSQL, and file storage (RWX PVC or S3 for production — with a dev RWO PVC, the mounting pods must co-locate on one node; see the recovery procedure in the batch section). The batch HTTPRoute must match bare API paths (`/v1/chat/completions`) — the per-request `url` in the input JSONL overrides the queue's configured path.
 - **The `maas-default-gateway` must exist before MaaS reconciles.** The `aigateway` DSC component does not create it — apply [`infrastructure/llm-d/maas-gateway.yaml`](../infrastructure/llm-d/maas-gateway.yaml) on clusters where no model was deployed through the dashboard.
-- **MaaS multi-tenancy** addresses every model under `/publishers/<namespace>/models/<model>/v1/...` in addition to the service path.
+- **MaaS multi-tenancy** addresses every model under a publisher model ID (`publishers/<namespace>/models/<model>`, see `GET /v1/models`) in addition to the service path.

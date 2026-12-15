@@ -91,13 +91,18 @@ The default model is `llama3.1:8b`. To use a different model, pass `MODEL=`:
 make ollama
 ```
 
-### Run OGX server
+### Model endpoint (Ollama)
+
+For local development, the agent talks to Ollama directly — Ollama serves an OpenAI-compatible API.
+The default `BASE_URL` in `.env.example` is `http://localhost:11434/v1`.
+
+If Ollama is not already running (`make ollama` starts it in the background):
 
 > **Keep this terminal open** – the server needs to keep running.
-> You should see output indicating the server started on `http://localhost:8321`.
+> You should see output indicating the server started on `http://localhost:11434`.
 
 ```bash
-make ogx-server
+ollama serve
 ```
 
 ### Run the interactive web application
@@ -136,19 +141,19 @@ make init
 Edit `.env` with your model endpoint and container image:
 
 ```ini
-API_KEY = your-api-key-here
-BASE_URL = https://your-model-endpoint.com/v1
-MODEL_ID = llama-3.1-8b-instruct
+API_KEY = sk-oai-...
+BASE_URL = https://maas-default-gateway-openshift-ingress.apps.<cluster-domain>/v1
+MODEL_ID = publishers/redhat-ods-applications/models/qwen/Qwen2.5-0.5B-Instruct
 CONTAINER_IMAGE = quay.io/your-username/langgraph-react-agent:latest
 ```
 
 **Notes:**
 
-- `API_KEY` - your API key or contact your cluster administrator
-- `BASE_URL` - should end with `/v1`. For local OGX, use `http://localhost:8321/v1`
+- `API_KEY` - your API key (for the RHOAI MaaS gateway, a MaaS API key like `sk-oai-...`) or contact your cluster administrator
+- `BASE_URL` - should end with `/v1`. For local development, use `http://localhost:11434/v1` (Ollama). For RHOAI, use the MaaS gateway: `https://maas-default-gateway-openshift-ingress.apps.<cluster-domain>/v1`
 - `MODEL_ID` - model identifier available on your endpoint
-  - **Local OGX:** requires `ollama/` prefix (e.g., `ollama/Llama3.1:8B`)
-  - **Cluster deployment:** discover available models via `curl $BASE_URL/models` or check your model serving dashboard
+  - **Local development:** plain Ollama tag (e.g., `llama3.1:8b`)
+  - **RHOAI (MaaS gateway):** discover available models via `curl $BASE_URL/models` and use the canonical model ID, e.g. `publishers/redhat-ods-applications/models/qwen/Qwen2.5-0.5B-Instruct`
 - `CONTAINER_IMAGE` – full image path where the agent container will be pushed and pulled from. The image is built
   locally, pushed to this registry, and then deployed to OpenShift.
 
@@ -422,5 +427,5 @@ curl http://localhost:8000/health
 
 - [LangGraph Documentation](https://docs.langchain.com/oss/python/langgraph/overview)
 - [LangChain Documentation](https://docs.langchain.com/oss/python/langchain/overview)
-- [OGX Documentation](https://ogx-ai.github.io/docs)
+- [RHOAI MaaS guide](https://rh-aiservices-bu.github.io/rhoai-maas-guide/)
 - [Ollama Documentation](https://docs.ollama.com)

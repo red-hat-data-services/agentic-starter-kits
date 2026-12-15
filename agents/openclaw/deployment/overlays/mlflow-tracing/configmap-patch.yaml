@@ -31,7 +31,7 @@ data:
         "mode": "replace",
         "providers": {
           "vllm": {
-            "baseUrl": "https://YOUR-VLLM-OR-OGX-ENDPOINT/v1",
+            "baseUrl": "https://YOUR-VLLM-OR-MAAS-ENDPOINT/v1",
             "api": "openai-completions",
             "apiKey": "${VLLM_API_KEY}",
             "models": [

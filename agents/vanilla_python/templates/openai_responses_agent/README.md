@@ -32,7 +32,7 @@ agent automatically retries over `POST /v1/chat/completions` (see the fallback n
 ## Local Development
 
 > **Note:** This agent uses the [OpenAI Responses API](https://developers.openai.com/api/reference/resources/responses/methods/create),
-> which is specific to OpenAI. It does not use Ollama or OGX for local model serving. See
+> which is specific to OpenAI. It does not use Ollama for local model serving. See
 > [LLM API Surfaces](../../../../docs/llm-api-surfaces.md) for how the Responses API compares to Chat Completions and
 > Messages, including this agent's automatic fallback to Chat Completions.
 
@@ -145,11 +145,13 @@ CONTAINER_IMAGE = quay.io/your-username/openai-responses-agent:latest
 
 **Notes:**
 
-- `API_KEY` - your OpenAI API key (or `not-needed` for local OGX)
-- `BASE_URL` - should end with `/v1`. For local OGX, use `http://localhost:8321/v1`
+- `API_KEY` - your OpenAI API key (or `not-needed` for a local Ollama endpoint)
+- `BASE_URL` - should end with `/v1`. For local development with Ollama, use `http://localhost:11434/v1`.
+  For RHOAI, use the MaaS gateway route (`https://maas-default-gateway-openshift-ingress.apps.<cluster-domain>/v1`)
 - `MODEL_ID` - model identifier available on your endpoint
-  - **Local OGX:** requires `ollama/` prefix (e.g., `ollama/Llama3.1:8B`)
-  - **Cluster deployment:** discover available models via `curl $BASE_URL/models` or check your model serving dashboard
+  - **Local development (Ollama):** `llama3.1:8b`
+  - **Cluster deployment (RHOAI MaaS gateway):** use the canonical model ID from `GET /v1/models`, e.g.
+    `publishers/redhat-ods-applications/models/qwen/Qwen2.5-0.5B-Instruct`
 - `CONTAINER_IMAGE` – full image path where the agent container will be pushed and pulled from. The image is built
   locally, pushed to this registry, and then deployed to OpenShift.
 

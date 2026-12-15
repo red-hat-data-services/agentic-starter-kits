@@ -96,6 +96,11 @@ def parse_args():
         default=30,
         help="Duration in seconds for sustained throughput test (default: 30)",
     )
+    parser.add_argument(
+        "--api-key",
+        default=os.environ.get("LLMD_API_KEY"),
+        help="MaaS API key (sk-oai-...) for gateway auth (or set LLMD_API_KEY env var)",
+    )
     args = parser.parse_args()
 
     if not args.url:
@@ -327,7 +332,9 @@ async def send_request(session, url, model, prompt, max_tokens=20, request_id=0)
         }
 
 
-async def test_concurrent_load(url, model, num_requests=30, concurrency=6):
+async def test_concurrent_load(
+    url, model, num_requests=30, concurrency=6, auth_headers=None
+):
     print(f"\n{'=' * 60}")
     print("TEST 1: Concurrent Load Distribution")
     print(f"Sending {num_requests} requests with concurrency={concurrency}")
@@ -355,7 +362,7 @@ async def test_concurrent_load(url, model, num_requests=30, concurrency=6):
             )
 
     start = time.monotonic()
-    async with aiohttp.ClientSession() as session:
+    async with aiohttp.ClientSession(headers=auth_headers or {}) as session:
         tasks = [
             bounded_request(session, prompts[i % len(prompts)], i)
             for i in range(num_requests)
@@ -395,7 +402,9 @@ async def test_concurrent_load(url, model, num_requests=30, concurrency=6):
     return results
 
 
-async def test_prefix_cache_routing(url, model, num_rounds=3, prompts_per_round=6):
+async def test_prefix_cache_routing(
+    url, model, num_rounds=3, prompts_per_round=6, auth_headers=None
+):
     print(f"\n{'=' * 60}")
     print("TEST 2: Prefix Cache Routing")
     print(f"Sending same prompts {num_rounds} rounds to test cache-aware routing")
@@ -408,7 +417,7 @@ async def test_prefix_cache_routing(url, model, num_rounds=3, prompts_per_round=
     ]
 
     round_results = []
-    async with aiohttp.ClientSession() as session:
+    async with aiohttp.ClientSession(headers=auth_headers or {}) as session:
         for round_num in range(num_rounds):
             print(f"\n  Round {round_num + 1}/{num_rounds}...")
             start = time.monotonic()
@@ -464,7 +473,9 @@ async def test_prefix_cache_routing(url, model, num_rounds=3, prompts_per_round=
             )
 
 
-async def test_sustained_throughput(url, model, duration_seconds=30, concurrency=6):
+async def test_sustained_throughput(
+    url, model, duration_seconds=30, concurrency=6, auth_headers=None
+):
     print(f"\n{'=' * 60}")
     print(
         f"TEST 3: Sustained Throughput ({duration_seconds}s, concurrency={concurrency})"
@@ -484,7 +495,7 @@ async def test_sustained_throughput(url, model, duration_seconds=30, concurrency
     start = time.monotonic()
     request_count = 0
 
-    async with aiohttp.ClientSession() as session:
+    async with aiohttp.ClientSession(headers=auth_headers or {}) as session:
         semaphore = asyncio.Semaphore(concurrency)
 
         async def worker():
@@ -544,7 +555,14 @@ async def main():
     print(f"Service: {args.service_name}")
     print(f"Concurrency: {args.concurrency}")
 
-    async with aiohttp.ClientSession() as session:
+    auth_headers = {"Authorization": f"Bearer {args.api_key}"} if args.api_key else {}
+    if not args.api_key:
+        print(
+            "Warning: no API key given (--api-key / LLMD_API_KEY); "
+            "an authenticated gateway will reject these requests with 401/403."
+        )
+
+    async with aiohttp.ClientSession(headers=auth_headers) as session:
         result = await send_request(
             session, args.url, args.model, "hello", max_tokens=5
         )
@@ -558,16 +576,25 @@ async def main():
 
     num_requests = args.concurrency * 5
     await test_concurrent_load(
-        args.url, args.model, num_requests=num_requests, concurrency=args.concurrency
+        args.url,
+        args.model,
+        num_requests=num_requests,
+        concurrency=args.concurrency,
+        auth_headers=auth_headers,
     )
     await test_prefix_cache_routing(
-        args.url, args.model, num_rounds=3, prompts_per_round=args.concurrency
+        args.url,
+        args.model,
+        num_rounds=3,
+        prompts_per_round=args.concurrency,
+        auth_headers=auth_headers,
     )
     await test_sustained_throughput(
         args.url,
         args.model,
         duration_seconds=args.duration,
         concurrency=args.concurrency,
+        auth_headers=auth_headers,
     )
 
     print("\nCollecting final pod metrics...")

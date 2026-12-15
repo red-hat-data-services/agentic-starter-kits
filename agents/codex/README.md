@@ -524,7 +524,7 @@ Codex sends `namespace` tool types with every request. Whether vLLM accepts them
 | Qwen3-32B | `hermes` | Upstream v0.25.1 | Works (full tool calling) |
 | Qwen3-8B | `qwen3_coder` | Upstream v0.25.1 | Namespace accepted, but no tool execution (8B too small) |
 
-The `"tool type namespace not supported"` error is specific to **harmony models** (gpt-oss family / `GptOssForCausalLM` architecture). This is a known vLLM limitation — namespace tool types are supported for non-harmony (open-source) models but not yet implemented for harmony models. The error was observed on all tested vLLM versions (RHOAI 3.5 EA (vLLM v0.21.0), upstream v0.25.1) and parsers (`openai`, `hermes`). The same error occurs when using OGX as the inference provider. Tracked upstream: [vllm-project/vllm#49493](https://github.com/vllm-project/vllm/issues/49493).
+The `"tool type namespace not supported"` error is specific to **harmony models** (gpt-oss family / `GptOssForCausalLM` architecture). This is a known vLLM limitation — namespace tool types are supported for non-harmony (open-source) models but not yet implemented for harmony models. The error was observed on all tested vLLM versions (RHOAI 3.5 EA (vLLM v0.21.0), upstream v0.25.1) and parsers (`openai`, `hermes`). The same error occurred when using OGX (the former RHOAI gateway, removed in 3.6) as the inference provider. Tracked upstream: [vllm-project/vllm#49493](https://github.com/vllm-project/vllm/issues/49493).
 
 **To use Codex with vLLM, use an open-source model with the correct parser:**
 

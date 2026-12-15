@@ -2,3 +2,13 @@
 # that gitleaks misidentifies as curl -u (curl-auth-user rule).
 # Commit: 15a4a06, file: agents/base/crewai_websearch_agent/README.md
 15a4a062e618093eb9d4fe3baa8e865cde7a8f50:agents/base/crewai_websearch_agent/README.md:curl-auth-user:194
+# False positives: MaaS migration docs use the literal placeholder
+# sk-oai-YOUR_API_KEY / sk-oai-YOUR-MAAS-API-KEY in curl examples; gitleaks'
+# curl-auth-header rule matches any "Authorization: Bearer sk-oai-..." header
+# regardless of it being a placeholder.
+# Commit: a615f62 (RHAI-57246 OGX -> MaaS migration)
+a615f62639f0f1a4fded57dbe01196d7cd3b8320:agents/claude-code/maas/README.md:curl-auth-header:62
+a615f62639f0f1a4fded57dbe01196d7cd3b8320:agents/claude-code/maas/README.md:curl-auth-header:66
+a615f62639f0f1a4fded57dbe01196d7cd3b8320:agents/claude-code/maas/README.md:curl-auth-header:73
+a615f62639f0f1a4fded57dbe01196d7cd3b8320:agents/claude-code/README.md:curl-auth-header:914
+a615f62639f0f1a4fded57dbe01196d7cd3b8320:agents/claude-code/README.md:curl-auth-header:917

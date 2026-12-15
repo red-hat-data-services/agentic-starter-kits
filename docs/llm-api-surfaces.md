@@ -49,7 +49,7 @@ form. It also covers how each surface interacts with MCP, MLflow tracing, and gu
 | System prompt | A `system` message in the `messages` array | A top-level `instructions` field | A top-level `system` parameter |
 | Tool calling | `tools` array; model returns `tool_calls`; results posted back as `role: "tool"` messages | Item-based — function calls and outputs are typed items in the `input`/`output` arrays | Content blocks — `tool_use` blocks from the model, `tool_result` blocks from the client |
 | Streaming | SSE `chat.completion.chunk` deltas | SSE typed events (`response.output_text.delta`, ...) | SSE typed events (`content_block_delta`, ...) |
-| Served by | vLLM, OGX, llm-d, Ollama — effectively everyone | OpenAI; recent vLLM releases ([compatibility](#portability-in-responses)); llm-d with a compatible backend | Anthropic; vLLM (native `/v1/messages` in recent releases, RHOAI image 0.13.0+); OGX (passthrough or translation) |
+| Served by | vLLM, the MaaS gateway (RHOAI 3.6+), llm-d, Ollama — effectively everyone | OpenAI; recent vLLM releases ([compatibility](#portability-in-responses)); llm-d with a compatible backend | Anthropic; vLLM (native `/v1/messages` in recent releases, RHOAI image 0.13.0+); the MaaS gateway (RHOAI 3.6+, routing to vLLM's native endpoint) |
 | Framework support in this repo | All of them — LangChain, CrewAI, LlamaIndex, AutoGen, ADK | Raw OpenAI SDK only | Claude Code binary only |
 | Kit examples | 10 standard kits (LangGraph, CrewAI, LlamaIndex, ADK, AutoGen) | [vanilla_python](#openai-responses-api), [codex](#openai-responses-api) | [claude-code](#anthropic-messages-api) |
 
@@ -135,13 +135,13 @@ non-streaming `achat_with_tools` and emits the final answer as one chunk, and
 
 This is where Chat Completions wins outright. In this repo alone it is spoken by:
 
-- **Model servers**: vLLM, OGX, llm-d, and Ollama (see [local-development.md](local-development.md) and
+- **Model servers**: vLLM, the MaaS gateway (RHOAI 3.6+), llm-d, and Ollama (see [local-development.md](local-development.md) and
   [llm-d-deployment.md](llm-d-deployment.md))
 - **Client libraries**: `langchain-openai` (LangGraph kits), CrewAI `LLM` via litellm, LlamaIndex `OpenAILike`,
   AutoGen `OpenAIChatCompletionClient`, Google ADK `LiteLlm`
 - **Config-level consumers**: OpenClaw, OpenCode, and Langflow all point at an OpenAI-compatible endpoint
 
-Switching `BASE_URL` from Ollama to OGX to llm-d to OpenAI requires no code change — just `.env` values.
+Switching `BASE_URL` from Ollama to the MaaS gateway to llm-d to OpenAI requires no code change — just `.env` values.
 
 ### MCP tracing and guardrails
 
@@ -211,7 +211,7 @@ flag (or the raw SDK's `stream=True`) rather than writing a streaming layer from
 This is the weakest dimension. Support is OpenAI-first:
 
 - **Served by**: OpenAI; recent vLLM releases; llm-d with a backend that serves Responses (see
-  [llm-d-deployment.md](llm-d-deployment.md)). OGX can front it. Basic generation and native function calling were
+  [llm-d-deployment.md](llm-d-deployment.md)); the MaaS gateway (RHOAI 3.6+), which fronts llm-d. Basic generation and native function calling were
   verified on RHOAI 3.6's vLLM `0.24.0+rhaiv.16`; v0.6.4 returned 404. Support depends on the backend build.
   The repo's **Codex setup has additional compatibility requirements**: upstream vLLM v0.25.1+,
   support for `developer` messages and namespace tools, and the correct model/parser combination — see
@@ -246,8 +246,8 @@ the endpoint explicitly instead of keying off the status code alone.
 ## Anthropic Messages API
 
 The Messages API is Anthropic's surface. The repo's example is [claude-code](../agents/claude-code/README.md), which
-runs the Claude Code binary against four backends: Anthropic API, Google Vertex AI, vLLM direct, and vLLM via the OGX
-gateway.
+runs the Claude Code binary against four backends: Anthropic API, Google Vertex AI, vLLM direct, and vLLM via the
+MaaS gateway ([agents/claude-code/maas](../agents/claude-code/maas/README.md)).
 
 ### State management in Messages
 
@@ -281,13 +281,14 @@ Support is Anthropic-first but improving:
 - **vLLM** can serve `/v1/messages` natively in recent releases (the RHOAI vLLM `0.13.0` image does; older
   versions such as v0.6.x return 404 there) — see
   [agents/claude-code/vllm](../agents/claude-code/vllm/README.md).
-- **OGX** fronts Anthropic-native traffic with a twist worth knowing: it serves `/v1/messages` in two modes,
-  set by its provider type. With `remote::openai` it **translates Anthropic requests into OpenAI Chat
-  Completions format**, so the backend can be any vLLM; with `remote::vllm` it passes through to the backend's
-  native `/v1/messages` (and fails if the backend lacks it — there is no automatic fallback) — see
-  [agents/claude-code/ogx](../agents/claude-code/ogx/README.md). Your agent speaks Messages; the wire behind the
-  gateway may not be. The tested translation provider rejects extended thinking and does not implement token
-  counting; use native passthrough with a backend that supports those features when needed.
+- **The MaaS gateway** (RHOAI 3.6+) routes `/v1/messages` to vLLM's native endpoint — there is no translation
+  layer. Earlier RHOAI releases put an OGX layer in front that either translated Anthropic requests into OpenAI
+  Chat Completions format (`remote::openai`) or passed through to the backend's native `/v1/messages`
+  (`remote::vllm`); that layer, and OGX's public endpoints, were removed in RHOAI 3.6, and `/v1/messages` is now
+  served natively by vLLM — see [agents/claude-code/maas](../agents/claude-code/maas/README.md). Your agent speaks
+  Messages and so does the backend. What still matters: the model behind the gateway must actually support the
+  Messages format — a backend without native `/v1/messages` fails, and there is no automatic fallback to another
+  surface.
 
 ### MCP tracing and guardrails in Messages
 
@@ -345,14 +346,16 @@ display them live. These are all legitimate points in the design space — decid
 
 Two places in this repo show the surfaces interoperating rather than competing:
 
-- **OGX translation for Claude Code**: your agent speaks Messages; with OGX's `remote::openai` provider,
-  requests are translated to Chat Completions for any vLLM backend, including ones without native
-  `/v1/messages` ([agents/claude-code/ogx](../agents/claude-code/ogx/README.md)).
+- **Claude Code via the MaaS gateway**: your agent speaks Messages and the gateway routes it to vLLM's native
+  `/v1/messages` — same surface end to end, no translation
+  ([agents/claude-code/maas](../agents/claude-code/maas/README.md)). Earlier RHOAI releases bridged the two with
+  an OGX translation layer (Messages in, Chat Completions out, so any vLLM backend would do); that layer is gone
+  in RHOAI 3.6.
 - **vanilla_python's fallback**: one agent, two surfaces, negotiated per endpoint at runtime
   ([agent.py](../agents/vanilla_python/templates/openai_responses_agent/src/openai_responses_agent/agent.py)).
 
-Both are reminders that the surface your agent speaks and the surface your inference stack serves can differ —
-gateways and fallbacks bridge the gap, at the cost of translation fidelity.
+Both are reminders that the surface your agent speaks and the surface your inference stack serves are separate
+decisions — gateways and fallbacks bridge any gap between them.
 
 ### Consuming vs exposing MCP
 
@@ -376,4 +379,4 @@ presents tools to the model however the LLM surface formats them:
 - [tracing.md](../tracing.md) — MLflow tracing architecture and autolog levels
 - [guardrails.md](guardrails.md) — NeMo Guardrails integration
 - [llm-d-deployment.md](llm-d-deployment.md) — llm-d inference routing on OpenShift AI
-- [local-development.md](local-development.md) — local model serving with Ollama and OGX
+- [local-development.md](local-development.md) — local model serving with Ollama

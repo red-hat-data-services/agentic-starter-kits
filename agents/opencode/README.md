@@ -1,6 +1,6 @@
 # OpenCode on Red Hat OpenShift AI
 
-Deploy [OpenCode](https://opencode.ai), an open-source terminal-based coding agent, on Red Hat OpenShift AI. OpenCode provides AI-assisted code generation, code review, and multi-file editing capabilities, powered by models served on the platform through vLLM or OGX inference backends.
+Deploy [OpenCode](https://opencode.ai), an open-source terminal-based coding agent, on Red Hat OpenShift AI. OpenCode provides AI-assisted code generation, code review, and multi-file editing capabilities, powered by models served on the platform through vLLM or MaaS gateway inference backends.
 
 ## Table of Contents
 
@@ -35,7 +35,7 @@ Deploy [OpenCode](https://opencode.ai), an open-source terminal-based coding age
 ## Prerequisites
 
 - OpenShift 4.17+ cluster with `oc` CLI authenticated
-- A model serving endpoint (vLLM, KServe, RHOAI model serving, or OGX) exposing an OpenAI-compatible API on a cluster-internal Service
+- A model serving endpoint (vLLM, KServe, RHOAI model serving, or the MaaS gateway) exposing an OpenAI-compatible API on a cluster-internal Service
 - Block storage class (gp3-csi, managed-csi, thin-csi) for the workspace PVC
 
 ## Quick Start
@@ -474,7 +474,7 @@ The settings below apply to the kustomize-based deployment (web and CLI modes). 
 | Model name | `manifests/kustomization.yaml` (`MODEL_NAME`) | Must match the model loaded in vLLM |
 | Storage class | `manifests/kustomization.yaml` (patch section) | Default PVC is 10Gi |
 | MCP servers | ConfigMap `opencode-web-mcp` | Optional; merged into config at startup |
-| Provider (vLLM vs OGX) | `manifests/config-template.json` (`enabled_providers`) | Both enabled by default |
+| Provider (vLLM vs MaaS) | `manifests/config-template.json` (`enabled_providers`) | Both enabled by default |
 
 ### Small Model
 
@@ -933,7 +933,7 @@ agents/opencode/
     │   ├── route.yaml
     │   ├── pvc.yaml
     │   ├── entrypoint.sh             # Container entrypoint (config, MCP, mode switching)
-    │   └── config-template.json      # OpenCode provider config (vLLM + OGX)
+    │   └── config-template.json      # OpenCode provider config (vLLM + MaaS)
     ├── overlays/
     │   ├── cli/                      # CLI mode overlay
     │   ├── example/                  # Template for custom environments
