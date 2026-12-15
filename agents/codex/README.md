@@ -692,16 +692,34 @@ Codex CLI uses TOML for all configuration (`config.toml`). There is no JSON sett
 
 ## OpenShell Sandbox
 
-[NVIDIA OpenShell](https://github.com/NVIDIA/OpenShell) is an open-source sandbox runtime for AI agents. The `Containerfile.openshell` builds a Codex sandbox image based on `quay.io/aipcc/agentic-ci/openshell` (RHEL 10). This variant does not include the RHOAI entrypoint or session persistence — it is intended for ephemeral sandbox sessions.
+[NVIDIA OpenShell](https://github.com/NVIDIA/OpenShell) is an open-source sandbox runtime for AI agents. The `Containerfile.openshell` uses the Red Hat AI agentic Codex harness image (`quay.io/aipcc/base-images/agentic/codex`), pinned by digest, which already contains Node.js and the Codex CLI. This variant does not include the RHOAI entrypoint or session persistence — it is intended for ephemeral sandbox sessions.
 
-> Tested on: OpenShell gateway v0.0.86, OpenShift 4.21, Codex CLI v0.144.0, Qwen3.6-27B.
+> Tested on: OpenShell 0.1.11 (gateway and CLI), OpenShift 4.22, Codex 0.172.0 from the Red Hat AI agentic harness image (December 2026). Steps 3 and 4 (image build, sandbox create, policy update, sandbox exec) were run on a gateway installed with the Step 1 chart values; a run against a real model is not yet recorded for this image.
+
+### What `Containerfile.openshell` does
+
+Uses the Red Hat AI agentic Codex harness image as is. That image provides:
+
+- Node.js 26 and the Codex CLI (Apache 2.0); the binary is `/usr/local/bin/codex`
+- A `codex` command on `PATH` (`/usr/local/libexec/codex/codex`) that sets `CODEX_API_KEY` from `OPENAI_API_KEY` when `CODEX_API_KEY` is unset, then runs `/usr/local/bin/codex`. Attach an OpenShell provider that injects `OPENAI_API_KEY` and `codex exec` works without exporting `CODEX_API_KEY` yourself; an explicit `CODEX_API_KEY`, even an empty one, wins
+- The `sandbox` user with home `/sandbox`, which OpenShell copies into the sandbox's workspace volume
+- No bundled sandbox policy, so the sandbox's network access comes from the gateway: a gateway-wide or saved policy and attached providers if there are any, otherwise OpenShell's default, which denies all egress. Check what applies with `openshell policy get codex --full`
+- With no policy from the gateway either, OpenShell applies its built-in restrictive default ([`restrictive_default_policy`](https://github.com/ai-openshell/openshell/blob/v0.1.11/crates/openshell-policy/src/lib.rs#L1261)), which also sets these limits:
+  - Filesystem: `/bin`, `/usr`, `/lib`, `/proc`, `/dev/urandom`, `/etc` and `/var/log` are read-only; `/tmp`, `/dev/null` and the workdir (`/sandbox`) are read-write; nothing else is reachable
+  - Landlock: `best_effort`, so the filesystem limits apply where the kernel supports Landlock
+  - Process: never root. The Kubernetes driver runs the agent as `sandbox` (on OpenShift, with a UID and GID from the namespace's range); Docker and Podman use the image's `USER`, which is `sandbox`
+
+Add your own layers between its `FROM` and `USER sandbox` lines, keeping `USER sandbox` last so Docker and Podman never run the sandbox as root. To move to a newer Codex, pick a tag from `quay.io/aipcc/base-images/agentic/codex` and pin its digest.
+
+To let Codex reach a model endpoint, allow the Codex binary in the sandbox policy after you create the sandbox (see [Step 4](#step-4-create-a-sandbox-and-test)). The `--binary` value must be the real executable, `/usr/local/bin/codex`, not the wrapper: OpenShell matches the path the kernel reports for the process that connects.
 
 ### Prerequisites
 
 - [Helm](https://helm.sh/) 3+ installed locally
-- [OpenShell CLI](https://docs.nvidia.com/openshell/about/installation) installed locally (`openshell --version` should print `0.0.58` or later)
+- [OpenShell CLI](https://docs.nvidia.com/openshell/about/installation) installed locally (`openshell --version` should print `0.1.11` or later, matching the gateway)
 - The Kubernetes Agent Sandbox CRD must be installed: `oc get crd sandboxes.agents.x-k8s.io`
 - A vLLM endpoint reachable from within the cluster
+- [jq](https://jqlang.org/) installed locally (Step 4 reads the sandbox phase with it)
 
 ### Step 1: Install the OpenShell gateway
 
@@ -711,22 +729,19 @@ export OPENSHELL_NAME=openshell
 # On shared clusters, use a unique name to avoid ClusterRole conflicts:
 # export OPENSHELL_NAME=openshell-<your-namespace>
 
-helm install openshell oci://ghcr.io/nvidia/openshell/helm-chart \
-  --version 0.0.86 \
+helm install openshell oci://quay.io/ai-openshell/charts/openshell \
+  --version 0.1.11 \
   --namespace <your-namespace> \
   --set podSecurityContext.fsGroup=null \
   --set securityContext.runAsUser=null \
-  --set server.auth.allowUnauthenticatedUsers=true \
+  --set 'pkiInitJob.serverDnsNames[0]=localhost' \
+  --set 'pkiInitJob.serverIpAddresses[0]=127.0.0.1' \
   --set fullnameOverride=${OPENSHELL_NAME}
 
 oc rollout status statefulset/${OPENSHELL_NAME} --timeout=120s
 ```
 
-Grant the privileged SCC to the sandbox service account:
-
-```bash
-oc adm policy add-scc-to-user privileged -z ${OPENSHELL_NAME}-sandbox -n <your-namespace>
-```
+The `pkiInitJob` values add `localhost` and `127.0.0.1` to the gateway's server certificate so the CLI can connect through the port-forward in Step 2. OpenShell 0.1 needs no `privileged` SCC on OpenShift: the driver runs the sandbox with a non-root UID and GID from the namespace's range.
 
 ### Step 2: Connect the OpenShell CLI
 
@@ -784,19 +799,37 @@ oc start-build codex-sandbox --from-dir=. --follow
 ```bash
 openshell sandbox create \
   --name codex \
+  --detach \
   --from image-registry.openshift-image-registry.svc:5000/<your-namespace>/codex-sandbox:latest \
   -- sleep infinity
 
-openshell sandbox list
+# Wait up to 2 minutes for the sandbox to be Ready; stop if it fails
+(
+  for i in $(seq 60); do
+    phase=$(openshell sandbox get codex -o json | jq -r .phase)
+    [ "$phase" = Ready ] && exit 0
+    case "$phase" in *Error*|*Fail*) echo "sandbox codex is $phase" >&2; exit 1 ;; esac
+    sleep 2
+  done
+  echo "sandbox codex is not Ready after 2 minutes" >&2; exit 1
+) && openshell sandbox list
+```
+
+The image ships no policy and OpenShell denies all egress by default, so allow Codex to reach the vLLM service before you test it (OpenShell 0.1 CLI syntax):
+
+```bash
+openshell policy update codex \
+  --add-endpoint <vllm-service>.<namespace>.svc.cluster.local:<vllm-port> \
+  --binary /usr/local/bin/codex \
+  --rule-name model_endpoint --wait
 ```
 
 Test Codex inside the sandbox:
 
 ```bash
-oc exec codex -c agent -- bash -c '
-  export OPENAI_BASE_URL="http://<vllm-service>.<namespace>.svc.cluster.local/v1"
+openshell sandbox exec codex -- bash -c '
+  export OPENAI_BASE_URL="http://<vllm-service>.<namespace>.svc.cluster.local:<vllm-port>/v1"
   export OPENAI_API_KEY="dummy"
-  export CODEX_API_KEY="dummy"
   codex exec \
     -c model_provider=vllm \
     -c model="<model-name>" \

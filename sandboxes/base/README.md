@@ -1,6 +1,6 @@
 # OpenShell Base Image
 
-Shared base image for all agent sandbox flavors. Contains system dependencies, user configuration, and the OpenShell entrypoint — no language runtimes or agents.
+Shared base image for agent sandbox flavors (the Codex sandbox uses a separate harness image instead). Contains system dependencies, user configuration, and the OpenShell entrypoint — no language runtimes or agents.
 
 ## What's included
 
@@ -25,26 +25,27 @@ Target size: 150-200 MB (currently ~184 MB).
 
 ## How flavor images use this
 
-Each agent flavor extends this base with its runtime and agent CLI:
+A flavor extends this base with its runtime and agent CLI:
 
 ```dockerfile
 FROM quay.io/hmoghani/openshell-base:latest
 
 USER 0
 RUN microdnf install -y --nodocs nodejs npm && microdnf clean all
-RUN npm install -g @openai/codex@0.139.0
 
 USER 1001
+RUN curl -fsSL https://claude.ai/install.sh | bash -s -- "2.1.123"
 WORKDIR /workspace
-ENV AGENT_NAME=codex
+ENV AGENT_NAME=claude
 ```
 
 See the flavor Containerfiles under each agent's `deployment/` directory:
 
 - `agents/claude-code/deployment/Containerfile.openshell`
-- `agents/codex/deployment/Containerfile.openshell`
 - `agents/opencode/deployment/Containerfile.openshell`
 - `agents/openclaw/deployment/Containerfile.openshell`
+
+The Codex sandbox (`agents/codex/deployment/Containerfile.openshell`) does not use this base: it uses the digest-pinned Red Hat AI agentic Codex harness image (`quay.io/aipcc/base-images/agentic/codex`), which bundles no policy, so changes to this base, including its policy, do not reach it.
 
 ## Registry
 

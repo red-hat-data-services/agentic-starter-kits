@@ -1,26 +1,27 @@
 # Codex agent for OpenShell sandbox
 #
-# Flavor image built on the OpenShell base (RHEL 10).
-# Adds Node.js and Codex CLI (Apache 2.0).
+# Uses the Red Hat AI agentic Codex harness image as is. It ships Node.js,
+# the Codex CLI (Apache 2.0) and the OpenShell sandbox contract: the `sandbox`
+# user, a /sandbox home that OpenShell can seed, and no bundled policy. Without
+# one, OpenShell applies its restrictive default (restrictive_default_policy in
+# crates/openshell-policy): /bin, /usr, /lib, /proc, /dev/urandom, /etc and
+# /var/log read-only; /tmp, /dev/null and the workdir (/sandbox) read-write;
+# Landlock best_effort; all network egress denied unless the gateway grants it.
+# The process runs as sandbox:sandbox (Kubernetes driver: run_as sandbox;
+# Docker and Podman: this image's USER, never root).
+#
+# `codex` on PATH is a wrapper (/usr/local/libexec/codex/codex) that sets
+# CODEX_API_KEY from OPENAI_API_KEY (for example an OpenShell provider's
+# credential) and execs the real binary, /usr/local/bin/codex. Network policies
+# must name /usr/local/bin/codex.
+# Add your own layers between the FROM and USER lines; keep USER sandbox last
+# so Docker and Podman never run the sandbox as root.
 #
 # Build:
 #   podman build --platform linux/amd64 -t codex-sandbox:latest -f Containerfile.openshell .
+#
+# To update: skopeo inspect --override-os linux --format '{{.Digest}}' docker://quay.io/aipcc/base-images/agentic/codex:<tag>
+# quay.io/aipcc/base-images/agentic/codex:0.172.0-1797258586
+FROM quay.io/aipcc/base-images/agentic/codex@sha256:d6b3531266855c8bceba2d49118b8f64cab7a5c042e16a6eb1dad3677aa3ed89
 
-FROM quay.io/aipcc/agentic-ci/openshell:0.3.27
-
-USER 0
-
-# Node.js runtime
-RUN dnf install -y --nodocs nodejs npm && \
-    dnf clean all
-
-# Install Codex CLI (Apache 2.0)
-ARG CODEX_VERSION=0.144.0
-RUN npm install -g @openai/codex@${CODEX_VERSION}
-
-# Verify
-RUN codex --version
-
-USER 1001
-WORKDIR /workspace
-ENV AGENT_NAME=codex
+USER sandbox
