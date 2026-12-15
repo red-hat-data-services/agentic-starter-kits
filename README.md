@@ -116,7 +116,9 @@ agentic-starter-kits/
 
 Behavioral eval suite that tests agents over HTTP against their shared OpenAI-compatible API. Tests are organized by capability so they apply to any agent.
 
-Tests require a running agent. Set the target URL via environment variables:
+Tests require a running agent, except offline checks such as the Langflow flow contract checks
+(`agents/langflow/templates/simple_tool_calling_agent/tests/behavioral/test_flow_contract.py`), which read the flow JSON
+and need no agent or environment variables. Set the target URL via environment variables:
 
 | Env var | Test scope |
 |---------|------------|

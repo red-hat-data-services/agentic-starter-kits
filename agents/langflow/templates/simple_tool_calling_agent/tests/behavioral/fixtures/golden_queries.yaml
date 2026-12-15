@@ -35,7 +35,7 @@ queries:
 
   # --- Medium: multi-tool ---
   - query: "I want to go hiking near Denver this weekend. What national parks are nearby and what is the weather going to be like?"
-    expected_tools: ["search_parks", "get_forecast"]
+    expected_tools: ["search_parks", "get_forecast", "get_alerts"]
     expected_elements: ["national"]
     difficulty: medium
     category: multi_part
