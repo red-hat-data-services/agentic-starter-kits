@@ -19,11 +19,17 @@ national park data) and reasons over the results to answer user questions. Inclu
 
 ### Tools
 
-| Tool                | API        | Description                                            |
-|---------------------|------------|--------------------------------------------------------|
-| Open-Meteo Forecast | Open-Meteo | Daily weather forecast (temp, wind, precipitation, UV) |
-| NPS Search Parks    | NPS API    | Search national parks by state                         |
-| NPS Park Alerts     | NPS API    | Active alerts and closures for a park                  |
+| Tool                | API        | Description                                                                                                 |
+|---------------------|------------|-------------------------------------------------------------------------------------------------------------|
+| Open-Meteo Forecast | Open-Meteo | Daily weather forecast for the latitude and longitude the agent passes                                      |
+| NPS Search Parks    | NPS API    | Search national parks by state                                                                              |
+| NPS Park Alerts     | NPS API    | Active alerts and closures for the four-letter park code the agent passes; an unknown code returns an error |
+
+NPS Park Alerts returns `park_code`, `total_alerts` and `alerts`. When a park has no active alerts, the tool first
+confirms the code belongs to an NPS park: for a verified park the result adds `park_name` and `alerts` holds
+`No active alerts for <park name>`, so the agent can check it is the park the user asked about. A code that matches no
+park returns an `error` that points to NPS Search Parks instead of reporting no alerts. An NPS response with no alert
+list, or a park check that returns no park list, returns an `error` saying the result could not be confirmed.
 
 > **Note:** Unlike other agents in this repo, Langflow agents do not deploy a custom container. The "agent" is a JSON
 > flow definition imported into an existing Langflow instance. There is no Dockerfile, Helm chart, or FastAPI
@@ -273,7 +279,14 @@ uv run --extra test python -m pytest agents/langflow/templates/simple_tool_calli
 
 # Exclude slow reliability tests
 uv run --extra test python -m pytest agents/langflow/templates/simple_tool_calling_agent/tests/behavioral/ -v -m "not slow"
+
+# Offline flow checks only (no Langflow, model or env vars needed)
+uv run --extra test python -m pytest agents/langflow/templates/simple_tool_calling_agent/tests/behavioral/test_flow_contract.py -v
 ```
+
+`test_flow_contract.py` is the exception to "against the live agent": it reads `flows/outdoor-activity-agent.json`
+and checks the tool arguments, code hashes and prompt against the golden queries, and runs the tool code against stub
+modules, so it needs no running agent.
 
 | Env var | Description |
 |---------|-------------|
