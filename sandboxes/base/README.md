@@ -45,7 +45,7 @@ Other OpenShell sandboxes use other base images, so changes to this base, includ
 
 - OpenClaw (`agents/openclaw/deployment/Containerfile.openshell`) uses the digest-pinned Red Hat AI agentic OpenClaw harness image (`quay.io/aipcc/base-images/agentic/openclaw`), which bundles no policy.
 - Codex (`agents/codex/deployment/Containerfile.openshell`) uses the digest-pinned Red Hat AI agentic Codex harness image (`quay.io/aipcc/base-images/agentic/codex`), which bundles no policy.
-- OpenCode (`agents/opencode/deployment/Containerfile.openshell` and `Containerfile.openshell-mlflow`) uses `quay.io/aipcc/agentic-ci/openshell`.
+- OpenCode (`agents/opencode/deployment/Containerfile.openshell`) uses the digest-pinned Red Hat AI agentic OpenCode harness image (`quay.io/aipcc/base-images/agentic/opencode`) with its own `policy.yaml`.
 
 ## Registry
 

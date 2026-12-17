@@ -238,7 +238,7 @@ The entrypoint script (`manifests/entrypoint.sh`) handles:
 
 | | OpenShell sandbox | Kustomize deployment |
 |--|-------------------|---------------------|
-| **Image** | `openshell-base` + npm flavor | `odh-opencode-rhel9` (Go binary) |
+| **Image** | Red Hat AI agentic OpenCode harness image (`quay.io/aipcc/base-images/agentic/opencode`) | `odh-opencode-rhel9` (Go binary) |
 | **Runtime** | Inside OpenShell gateway | Standalone pod on OpenShift |
 | **Auth** | OpenShell gateway | OpenShift OAuth proxy |
 | **Use case** | Sandboxed experimentation | Production RHOAI deployment |

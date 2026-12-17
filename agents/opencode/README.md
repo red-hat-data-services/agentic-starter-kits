@@ -67,9 +67,8 @@ The quick start uses a **pre-built image** — no Containerfile or image build i
 | **MLflow tracing** | [`Containerfile.mlflow`](deployment/Containerfile.mlflow) | You need agent execution traces exported to MLflow | Yes |
 | **A2A** | [`Containerfile.a2a`](deployment/Containerfile.a2a) | You want A2A agent card discovery (agent card available; task execution pending RHAIENG-5826) | Yes |
 | **OpenShell sandbox** | [`Containerfile.openshell`](deployment/Containerfile.openshell) | Sandboxed experimentation inside an OpenShell gateway | Yes |
-| **OpenShell + MLflow** | [`Containerfile.openshell-mlflow`](deployment/Containerfile.openshell-mlflow) | OpenShell sandbox with MLflow tracing support | Yes |
 
-The base image is built from [opendatahub-io/opencode](https://github.com/opendatahub-io/opencode) (UBI 9 minimal, non-root, `restricted-v2` SCC). The MLflow and A2A Containerfiles extend this base. The OpenShell variants extend a separate OpenShell base image (`quay.io/aipcc/agentic-ci/openshell`). They are separate because each variant has different runtime requirements and not all users need every capability.
+The base image is built from [opendatahub-io/opencode](https://github.com/opendatahub-io/opencode) (UBI 9 minimal, non-root, `restricted-v2` SCC). The MLflow and A2A Containerfiles extend this base. The OpenShell sandbox variant uses the Red Hat AI agentic OpenCode harness image (`quay.io/aipcc/base-images/agentic/opencode`), pinned by digest. MLflow tracing in an OpenShell sandbox uses the same image (see [OpenShell + MLflow Tracing](#openshell--mlflow-tracing)). They are separate because each variant has different runtime requirements and not all users need every capability.
 
 ### Building a Variant
 
@@ -84,9 +83,6 @@ podman build --platform linux/amd64 -t opencode-a2a:latest -f Containerfile.a2a 
 
 # OpenShell sandbox
 podman build --platform linux/amd64 -t opencode-sandbox:latest -f Containerfile.openshell .
-
-# OpenShell sandbox with MLflow tracing
-podman build --platform linux/amd64 -t opencode-sandbox-mlflow:latest -f Containerfile.openshell-mlflow .
 ```
 
 ---
@@ -152,7 +148,7 @@ oc apply -k overlays/my-env
 
 This section walks through installing an OpenShell gateway on OpenShift via Helm, building the OpenCode sandbox image, creating a sandbox, and running OpenCode against a vLLM model endpoint.
 
-> Tested on: OpenShell gateway v0.0.86, CLI v0.0.58, OpenShift 4.21 (July 2026), OpenCode 1.17.1.
+> Tested on: OpenShell 0.1.11 (gateway and CLI), OpenShift 4.22, OpenCode 2.4.3 from the Red Hat AI agentic harness image (December 2026). Steps 4 to 7 (image build, sandbox create, policy update, OpenCode setup) were run on a gateway installed with the Step 2 chart values, and `opencode run` answered through an OpenShell provider for `api.openai.com`. Step 6's rules and Step 7's `vllm` provider were run against `api.openai.com` as a stand-in for vLLM: OpenCode sent `GET /health` and `POST /v1/chat/completions`, both allowed. A run against a vLLM endpoint is not yet recorded for this image.
 
 #### What you'll set up
 
@@ -162,24 +158,42 @@ This section walks through installing an OpenShell gateway on OpenShift via Helm
 │  openshell-0 (gateway)         opencode (sandbox pod)         │
 │  ┌─────────────────────┐       ┌─────────────────────────┐   │
 │  │ Manages sandbox      │──────▶│ OpenShell supervisor     │   │
-│  │ lifecycle, auth,     │       │ (PID 1, runs as root)   │   │
+│  │ lifecycle, auth,     │       │ (policy enforcement)    │   │
 │  │ policy enforcement   │       │                         │   │
 │  └─────────────────────┘       │ OpenCode (user sandbox)  │   │
 │                                 │ ┌─────────────────────┐ │   │
-│                                 │ │ npm opencode-ai      │ │   │
+│                                 │ │ opencode (harness)   │ │   │
 │                                 │ │ connects to vLLM     │─┼───┼──▶ vLLM endpoint
 │                                 │ └─────────────────────┘ │   │
 │                                 └─────────────────────────┘   │
 └───────────────────────────────────────────────────────────────┘
 ```
 
+#### What `Containerfile.openshell` does
+
+Uses the Red Hat AI agentic OpenCode harness image (`quay.io/aipcc/base-images/agentic/opencode`), pinned by digest. That image provides:
+
+- OpenCode (MIT), Node.js 26 and git; the OpenCode binary is `/usr/local/bin/opencode`
+- The `sandbox` user with home `/sandbox`, which OpenShell copies into the sandbox's workspace volume
+
+`Containerfile.openshell` adds a default sandbox policy, [`policy.yaml`](deployment/policy.yaml), as `/etc/openshell/policy.yaml`. OpenShell uses it when the gateway supplies no policy for the sandbox; a gateway-wide or saved policy overrides it. Check what applies with `openshell policy get opencode --full`. It sets the same limits the shared base image did:
+
+- Filesystem: `/usr`, `/lib`, `/proc`, `/etc`, `/app`, `/var/log` and `/dev/urandom` are read-only; `/sandbox`, `/workspace`, `/tmp`, `/var/tmp` and `/dev/null` are read-write
+- Landlock: `best_effort`, so the filesystem limits apply where the kernel supports Landlock
+- Network: no egress rules, so all egress is denied until you add one ([Step 6](#step-6-allow-egress-to-your-model-endpoint))
+- Process: never root. The policy sets `run_as_user` and `run_as_group` to `sandbox` for Docker and Podman; the Kubernetes driver runs the agent as `sandbox` (on OpenShift, with a UID and GID from the namespace's range); `Containerfile.openshell` also ends with `USER sandbox`
+
+Add your own layers between its `FROM` and `USER sandbox` lines, keeping `USER sandbox` last so Docker and Podman never run the sandbox as root. To move to a newer OpenCode, pick a tag from `quay.io/aipcc/base-images/agentic/opencode` and pin its digest.
+
 #### Prerequisites
 
-- OpenShift 4.17+ cluster with `oc` CLI authenticated
+- OpenShift 4.19+ cluster with `oc` CLI authenticated (OpenShell needs a node kernel with Landlock)
+- A CNI that enforces ingress and egress `NetworkPolicy` in the sandbox namespace (OpenShift's default OVN-Kubernetes does); without it, sandbox workloads can bypass the supervisor's network policy
 - [Helm](https://helm.sh/) 3+ installed locally
-- [OpenShell CLI](https://docs.nvidia.com/openshell/about/installation) installed locally (`openshell --version` should print `0.0.58` or later)
+- [OpenShell CLI](https://docs.nvidia.com/openshell/about/installation) installed locally (`openshell --version` should print `0.1.11` or later, matching the gateway)
 - The Kubernetes Agent Sandbox CRD must be installed on the cluster. Verify with `oc get crd sandboxes.agents.x-k8s.io`. If not installed, follow the [upstream k8s sandbox operator](https://github.com/kubernetes-sigs/agent-sandbox) installation instructions
 - A vLLM model serving endpoint reachable from within the cluster
+- [jq](https://jqlang.org/) installed locally (Step 5 reads the sandbox phase with it)
 
 #### Step 1: Create a namespace
 
@@ -198,19 +212,16 @@ export OPENSHELL_NAME=openshell
 ```
 
 ```bash
-helm install openshell oci://ghcr.io/nvidia/openshell/helm-chart \
-  --version 0.0.86 \
+helm install openshell oci://quay.io/ai-openshell/charts/openshell \
+  --version 0.1.11 \
   --namespace <your-namespace> \
   --set podSecurityContext.fsGroup=null \
   --set securityContext.runAsUser=null \
-  --set server.auth.allowUnauthenticatedUsers=true
+  --set 'pkiInitJob.serverDnsNames[0]=localhost' \
+  --set 'pkiInitJob.serverIpAddresses[0]=127.0.0.1'
 ```
 
-> **Shared clusters:** If the cluster already has an OpenShell installation in another namespace, the Helm install will fail with a `ClusterRole "openshell-node-reader" already exists` error. Add `--set fullnameOverride=openshell-<your-namespace>` to the command above, then update the variable to match:
->
-> ```bash
-> export OPENSHELL_NAME=openshell-<your-namespace>
-> ```
+The `pkiInitJob` values add `localhost` and `127.0.0.1` to the gateway's server certificate so the CLI can connect through the port-forward in Step 3. OpenShell 0.1 needs no `privileged` SCC on OpenShift: the driver runs the sandbox with a non-root UID and GID from the namespace's range.
 
 Wait for the gateway to be ready:
 
@@ -218,17 +229,7 @@ Wait for the gateway to be ready:
 oc rollout status statefulset/$OPENSHELL_NAME -n <your-namespace> --timeout=120s
 ```
 
-#### Step 3: Grant the privileged SCC
-
-The OpenShell sandbox service account needs the `privileged` SCC. The Helm chart creates the service account with the name `${OPENSHELL_NAME}-sandbox`:
-
-```bash
-oc adm policy add-scc-to-user privileged -z ${OPENSHELL_NAME}-sandbox -n <your-namespace>
-```
-
-> **Important:** If the SCC binding is missing, sandbox pods will fail with `unable to validate against any security context constraint`.
-
-#### Step 4: Connect the OpenShell CLI
+#### Step 3: Connect the OpenShell CLI
 
 The Helm chart auto-generates mTLS certificates for secure gateway communication. Extract them to your local machine:
 
@@ -259,18 +260,7 @@ Verify the connection:
 openshell status
 ```
 
-Expected output:
-
-```text
-Server Status
-
-  Gateway: openshift
-  Server: https://127.0.0.1:8080
-  Status: Connected
-  Version: 0.0.86
-```
-
-#### Step 5: Build the OpenCode sandbox image
+#### Step 4: Build the OpenCode sandbox image
 
 The image must be built inside the cluster so the internal registry can serve it to sandbox pods:
 
@@ -300,57 +290,63 @@ EOF
 oc start-build opencode-sandbox --from-dir=. --follow -n <your-namespace>
 ```
 
-#### Step 6: Create a sandbox
+#### Step 5: Create a sandbox
 
 ```bash
 openshell sandbox create \
   --name opencode \
+  --detach \
   --from image-registry.openshift-image-registry.svc:5000/<your-namespace>/opencode-sandbox:latest \
-  -- sleep infinity
+  -- sleep infinity &&
+
+# Wait up to 2 minutes for the sandbox to be Ready; stop if it fails
+(
+  for i in $(seq 60); do
+    phase=$(openshell sandbox get opencode -o json | jq -r .phase)
+    [ "$phase" = Ready ] && exit 0
+    case "$phase" in *Error*|*Fail*) echo "sandbox opencode is $phase" >&2; exit 1 ;; esac
+    sleep 2
+  done
+  echo "sandbox opencode is not Ready after 2 minutes" >&2; exit 1
+) && openshell sandbox list
 ```
 
-The CLI may show a supervisor relay timeout during creation — this is a timing issue and can be ignored. Verify the sandbox reached `Ready` state:
+Check the policy that applies: the filesystem rules from the image's `policy.yaml` and, until Step 6, no `network_policies` unless your gateway or an attached provider adds some:
 
 ```bash
-openshell sandbox list
+openshell policy get opencode --full
 ```
 
-Expected output:
+#### Step 6: Allow egress to your model endpoint
 
-```text
-NAME      CREATED              PHASE
-opencode  2026-07-24 18:45:00  Ready
-```
-
-#### Step 7: Allow egress to your model endpoint
-
-OpenShell sandboxes enforce network egress policies — the `sandbox` user's outbound traffic is blocked by default. Allow traffic to your vLLM endpoint:
+The sandbox policy denies all network egress by default. Allow the OpenCode binary to reach your vLLM endpoint with request inspection, so it can only read (`GET`, `HEAD`, `OPTIONS`) and send chat completions. OpenCode calls `GET /health` to discover the vLLM server and `POST /v1/chat/completions` to run the model; other write requests, such as vLLM's admin APIs, are denied. OpenShell 0.1.11 takes the endpoint and the extra allow rule as two updates:
 
 ```bash
 openshell policy update opencode \
-  --add-endpoint <vllm-service>.<vllm-namespace>.svc.cluster.local:<port>:read-only:rest:enforce \
-  --wait
+  --add-endpoint <vllm-service>.<vllm-namespace>.svc.cluster.local:<vllm-port>:read-only:rest:enforce \
+  --binary /usr/local/bin/opencode \
+  --rule-name model_endpoint --wait
+
+openshell policy update opencode \
+  --add-allow <vllm-service>.<vllm-namespace>.svc.cluster.local:<vllm-port>:POST:/v1/chat/completions \
+  --binary /usr/local/bin/opencode \
+  --rule-name model_endpoint --wait
 ```
 
-> **Note:** Commands run as root via `oc exec` bypass the policy (they don't go through the supervisor). Only the `sandbox` user's traffic is policy-enforced, so a raw `curl` as root may succeed while OpenCode (running as `sandbox`) fails silently.
+`openshell logs opencode` shows each request as `ALLOWED` or `DENIED` with its method and path.
 
-#### Step 8: Configure OpenCode and test
+The `--binary` value must be the resolved path of the executable, `/usr/local/bin/opencode` in this image. OpenShell matches the path the kernel reports for the process that connects, not a symlink.
 
-The sandbox supervisor runs as root (PID 1). OpenCode runs as the `sandbox` user. You need to prepare the home directory, write the OpenCode provider config, and initialize a git workspace.
+#### Step 7: Configure OpenCode and test
 
-Replace `<vllm-service>`, `<vllm-namespace>`, and `<model-name>` with your vLLM endpoint details:
+OpenCode runs as the `sandbox` user, whose home is `/sandbox`. Write the OpenCode provider config and initialize a git workspace with `openshell sandbox exec`, which runs as that user under the sandbox policy.
+
+Replace `<vllm-service>`, `<vllm-namespace>`, `<vllm-port>` and `<model-name>` with your vLLM endpoint details. Use the same port as in Step 6:
 
 ```bash
-oc exec -n <your-namespace> opencode -c agent -- /bin/bash -c '
-# Determine the sandbox user UID (assigned by OpenShift namespace range)
-SANDBOX_UID=$(id -u sandbox 2>/dev/null || id -g sandbox)
-
-# Prepare home directory
-mkdir -p /home/sandbox/.local /home/sandbox/.cache /home/sandbox/.config/opencode
-chown -R $SANDBOX_UID:$SANDBOX_UID /home/sandbox
-
-# Write OpenCode provider configuration
-cat > /home/sandbox/.config/opencode/opencode.json << '\''CONF'\''
+openshell sandbox exec opencode -- bash -c '
+mkdir -p ~/.config/opencode ~/workspace
+cat > ~/.config/opencode/opencode.json << "CONF"
 {
   "$schema": "https://opencode.ai/config.json",
   "provider": {
@@ -358,7 +354,7 @@ cat > /home/sandbox/.config/opencode/opencode.json << '\''CONF'\''
       "npm": "@ai-sdk/openai-compatible",
       "name": "vLLM",
       "options": {
-        "baseURL": "http://<vllm-service>.<vllm-namespace>.svc.cluster.local/v1",
+        "baseURL": "http://<vllm-service>.<vllm-namespace>.svc.cluster.local:<vllm-port>/v1",
         "apiKey": "token"
       },
       "models": {
@@ -377,27 +373,20 @@ cat > /home/sandbox/.config/opencode/opencode.json << '\''CONF'\''
   "enabled_providers": ["vllm"]
 }
 CONF
-chown $SANDBOX_UID:$SANDBOX_UID /home/sandbox/.config/opencode/opencode.json
-
-# NOTE: Adjust "limit" values to match your model'\''s context window.
-# OpenCode defaults to 32000 output tokens — models with <=32k context
-# will silently hang. Set "output" well below your model'\''s context limit.
-
-# Initialize git workspace (OpenCode requires a git repo)
-cd /workspace
-git init
+cd ~/workspace && git init -q
 git config user.email "opencode@openshift.local"
 git config user.name "OpenCode"
-chown -R $SANDBOX_UID:$SANDBOX_UID /workspace
 echo "Setup complete"
 '
 ```
 
+Adjust the `limit` values to match your model's context window. OpenCode defaults to 32000 output tokens, so models with a context of 32k or less silently hang; set `output` well below the model's context limit.
+
 Test that OpenCode can reach the model:
 
 ```bash
-oc exec -n <your-namespace> opencode -c agent -- su -s /bin/bash sandbox -c \
-  'cd /workspace && HOME=/home/sandbox opencode run "What is 2+2? Reply with just the number."'
+openshell sandbox exec opencode --workdir /sandbox/workspace -- \
+  opencode run "What is 2+2? Reply with just the number."
 ```
 
 Expected output:
@@ -411,8 +400,7 @@ Expected output:
 To start an interactive session:
 
 ```bash
-oc exec -it -n <your-namespace> opencode -c agent -- su -s /bin/bash sandbox -c \
-  'cd /workspace && HOME=/home/sandbox opencode'
+openshell sandbox exec opencode --tty --workdir /sandbox/workspace -- opencode
 ```
 
 #### Cleanup
@@ -424,9 +412,6 @@ openshell sandbox delete opencode
 # Uninstall the OpenShell gateway
 helm uninstall openshell -n <your-namespace>
 
-# Clean up the SCC binding
-oc adm policy remove-scc-from-user privileged -z ${OPENSHELL_NAME}-sandbox -n <your-namespace>
-
 # Delete build resources
 oc delete buildconfig opencode-sandbox -n <your-namespace>
 oc delete imagestream opencode-sandbox -n <your-namespace>
@@ -437,35 +422,27 @@ oc delete project <your-namespace>
 
 #### Troubleshooting
 
-**Sandbox pod fails with SCC error:** The `${OPENSHELL_NAME}-sandbox` service account needs the `privileged` SCC. Run the SCC binding command from Step 3.
-
 **Sandbox stuck in `Provisioning`:** Check the sandbox status for errors:
 
 ```bash
-oc get sandbox opencode -n <your-namespace> -o yaml | grep -A5 conditions
+openshell sandbox get opencode -o json | jq .conditions
 ```
 
-Common causes: SCC not granted, image pull failure, or the Sandbox CRD controller not running.
+Common causes: image pull failure, a node kernel without Landlock (OpenShift 4.18 and earlier), or the Sandbox CRD controller not running.
 
-**`EACCES: permission denied, mkdir '/home/sandbox/.local'`:** The sandbox user UID is assigned by OpenShift's namespace UID range (not a fixed 1001). You must create and `chown` the home directory before running OpenCode (Step 8).
+**OpenCode errors with `not in a git directory`:** OpenCode requires a git repository in the working directory. Run `git init` in `/sandbox/workspace` and pass `--workdir /sandbox/workspace` (Step 7).
 
-**OpenCode errors with `not in a git directory`:** OpenCode requires a git repository in the working directory. Run `git init` in `/workspace` (Step 8).
+**Image pull errors:** The sandbox image must be in the cluster's internal registry. Build it via `oc start-build` (Step 4), not with local `podman build`.
 
-**Helm install fails with `ClusterRole already exists`:** Another OpenShell installation on the cluster already created the `openshell-node-reader` ClusterRole. Add `--set nodeReader.enabled=false` to the Helm install command.
+**OpenCode hangs silently when connecting to vLLM or MLflow:** The sandbox's egress is policy-enforced. Verify you completed [Step 6](#step-6-allow-egress-to-your-model-endpoint), and look for `DENIED` lines in `openshell logs opencode`. Commands run with `oc exec` bypass the supervisor, so a raw `curl` there may succeed while OpenCode fails.
 
-**CLI shows `supervisor relay failed` during sandbox creation:** This is a timing issue — the CLI tries to SSH before the supervisor is fully connected. Check `openshell sandbox list` — if the sandbox shows `Ready`, it is working.
-
-**Image pull errors:** The sandbox image must be in the cluster's internal registry. Build it via `oc start-build` (Step 5), not with local `podman build`.
-
-**OpenCode hangs silently when connecting to vLLM or MLflow:** The sandbox user's egress is policy-enforced — verify you completed [Step 7](#step-7-allow-egress-to-your-model-endpoint). Note that `oc exec` as root bypasses the policy, so a raw `curl` may succeed while OpenCode (running as `sandbox`) fails.
-
-**OpenCode hangs with no output on models with <=32k context:** OpenCode defaults to requesting 32000 output tokens. If your model's context window is 32k or less, this overflows and causes a silent compaction loop. Set `limit.output` in the model config to a value well below the context window (see [Step 8](#step-8-configure-opencode-and-test)).
+**OpenCode hangs with no output on models with <=32k context:** OpenCode defaults to requesting 32000 output tokens. If your model's context window is 32k or less, this overflows and causes a silent compaction loop. Set `limit.output` in the model config to a value well below the context window (see [Step 7](#step-7-configure-opencode-and-test)).
 
 ---
 
 ## Configuration (Kustomize Deployment)
 
-The settings below apply to the kustomize-based deployment (web and CLI modes). For OpenShell sandbox configuration, see [Step 8](#step-8-configure-opencode-and-test) in the OpenShell section.
+The settings below apply to the kustomize-based deployment (web and CLI modes). For OpenShell sandbox configuration, see [Step 7](#step-7-configure-opencode-and-test) in the OpenShell section.
 
 | Setting | Where to change | Notes |
 |---------|----------------|-------|
@@ -671,151 +648,144 @@ Navigate to your workspace and experiment name to see traces.
 
 ### OpenShell + MLflow Tracing
 
-To enable MLflow tracing in an OpenShell sandbox, use [`Containerfile.openshell-mlflow`](deployment/Containerfile.openshell-mlflow) instead of `Containerfile.openshell` when building the sandbox image. It includes Python, the `mlflow` pip package, and a pre-built `@mlflow/opencode` plugin with workspace header and auth fixes.
+OpenCode 2 exports its own traces over OpenTelemetry (OTLP), and MLflow 3 accepts OTLP traces at `<tracking-uri>/v1/traces`. So tracing an OpenShell sandbox needs no plugin and no extra image: use the sandbox from [OpenShell Sandbox](#openshell-sandbox) and point OpenCode's exporter at MLflow. The `@mlflow/opencode` npm plugin is an OpenCode 1 plugin and does not load in OpenCode 2.
 
-#### 1. Build and deploy with the MLflow image
+> Tested on: OpenShell 0.1.11, OpenShift 4.22, OpenCode 2.4.3 from the Red Hat AI agentic harness image, RHOAI MLflow (December 2026). With the provider (attached to a running sandbox), service account and Role below, `opencode run --standalone` exported traces to the MLflow route through the path-bound `/usr/local/bin/opencode` rule (`ALLOWED POST <mlflow-url>/v1/traces` and `DENIED POST <mlflow-url>/v1/logs` in `openshell logs`), and 38 traces appeared in the experiment. The supervisor swapped the provider placeholder for the token. With `stable_placeholder: true`, a `provider update` with a new token reached `ready` and left the sandbox's environment unchanged.
 
-Follow the [OpenShell Sandbox](#openshell-sandbox) steps above, but use `Containerfile.openshell-mlflow` in Step 5:
+The trace exporter runs inside the OpenCode process, so the sandbox reaches MLflow only through a rule for `/usr/local/bin/opencode`. The MLflow token reaches the sandbox only as an OpenShell provider placeholder, which the supervisor swaps for the real token in the `Authorization` header.
+
+Use MLflow's external URL (the `mlflow` console link, which goes through the cluster ingress), not the in-cluster `mlflow.<rhoai-namespace>.svc` address. OpenShell terminates TLS for inspected endpoints and checks the upstream certificate, and in OpenShell 0.1.11 it does not trust the OpenShift service CA that signs the in-cluster address, so those connections fail with `NET:FAIL` in `openshell logs`.
+
+#### 1. Find the MLflow URL
 
 ```bash
-cd agents/opencode/deployment
+MLFLOW_URL=$(oc get consolelink mlflow -o jsonpath='{.spec.href}')
+MLFLOW_HOST=$(echo "$MLFLOW_URL" | sed -E 's#https://([^/]+).*#\1#')
+echo "$MLFLOW_URL"
+```
 
-# Use the MLflow Containerfile instead of the base one
-oc delete buildconfig opencode-sandbox -n <your-namespace>
+The URL ends in `/mlflow`. MLflow names its workspace after your namespace.
+
+#### 2. Create a service account for tracing
+
+Give the sandbox's MLflow identity only the access tracing needs: read and update experiments in your namespace.
+
+```bash
+oc create serviceaccount opencode-mlflow -n <your-namespace>
+
 cat <<'EOF' | oc apply -n <your-namespace> -f -
-apiVersion: build.openshift.io/v1
-kind: BuildConfig
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
 metadata:
-  name: opencode-sandbox
-spec:
-  output:
-    to:
-      kind: ImageStreamTag
-      name: opencode-sandbox:latest
-  source:
-    type: Binary
-  strategy:
-    dockerStrategy:
-      dockerfilePath: Containerfile.openshell-mlflow
-    type: Docker
+  name: opencode-mlflow
+rules:
+  - apiGroups: ["mlflow.kubeflow.org"]
+    resources: ["experiments"]
+    verbs: ["get", "list", "update"]
 EOF
 
-oc start-build opencode-sandbox --from-dir=. --follow -n <your-namespace>
+oc create rolebinding opencode-mlflow -n <your-namespace> \
+  --role=opencode-mlflow --serviceaccount=<your-namespace>:opencode-mlflow
 ```
 
-If a sandbox already exists from the base image, delete it first so it picks up the new image:
+#### 3. Create the experiment
+
+Create the experiment once with your own login, and note the `experiment_id` in the output:
+
+The token goes to `curl` on standard input, so it does not appear in the process list:
 
 ```bash
-openshell sandbox delete opencode
+oc whoami -t | sed 's/^/Authorization: Bearer /' | \
+  curl -s -X POST "$MLFLOW_URL/api/2.0/mlflow/experiments/create" \
+  -H @- \
+  -H "X-MLFLOW-WORKSPACE: <your-namespace>" \
+  -H "Content-Type: application/json" \
+  -d '{"name": "opencode-openshell-traces"}'
 ```
 
-Then continue with Steps 6 and 7 as described in the [OpenShell Sandbox](#openshell-sandbox) section.
+#### 4. Add an OpenShell provider for MLflow
 
-#### 2. Grant RBAC for MLflow access
-
-The sandbox service account needs the `edit` role so MLflow's auth plugin accepts it:
+A provider profile declares the MLflow endpoint, the binary allowed to call it, and where the credential goes. The endpoint and its single rule cover only `POST /mlflow/v1/traces`, so the token cannot be used for any other path on the MLflow host, which can be shared with other services. OpenCode also sends logs to `/mlflow/v1/logs`; MLflow does not store them, and the rule denies them.
 
 ```bash
-oc adm policy add-role-to-user edit -z ${OPENSHELL_NAME}-sandbox -n <your-namespace>
+cat > opencode-mlflow-profile.yaml <<EOF
+id: opencode-mlflow
+display_name: OpenCode MLflow tracing
+description: MLflow tracking server for the OpenCode sandbox
+category: other
+credentials:
+  - name: tracking_token
+    description: Service account token for MLflow
+    env_vars:
+      - MLFLOW_TRACKING_TOKEN
+    required: true
+    stable_placeholder: true
+    auth_style: bearer
+    header_name: authorization
+endpoints:
+  - host: ${MLFLOW_HOST}
+    port: 443
+    path: /mlflow/v1/traces
+    protocol: rest
+    enforcement: enforce
+    rules:
+      - allow:
+          method: POST
+          path: /mlflow/v1/traces
+binaries:
+  - /usr/local/bin/opencode
+EOF
+
+openshell profile lint -f opencode-mlflow-profile.yaml
+openshell profile import -f opencode-mlflow-profile.yaml
 ```
 
-#### 3. Set up the MLflow plugin, TLS, and experiment
-
-After the sandbox is running and OpenCode is configured ([Step 8](#step-8-configure-opencode-and-test)), run the following setup steps.
-
-**Allow egress to the MLflow endpoint** (add to the policy from [Step 7](#step-7-allow-egress-to-your-model-endpoint)):
+Create the provider from a token for the service account. `--credential MLFLOW_TRACKING_TOKEN` reads the value from your environment, so it never appears on the command line:
 
 ```bash
-openshell policy update opencode \
-  --add-endpoint mlflow.<rhoai-namespace>.svc.cluster.local:8443:read-only:rest:enforce \
-  --wait
+MLFLOW_TRACKING_TOKEN=$(oc create token opencode-mlflow -n <your-namespace> --duration=8h) \
+  openshell provider create --name opencode-mlflow --type opencode-mlflow \
+  --credential MLFLOW_TRACKING_TOKEN
 ```
 
-**Install the plugin and patch it with the pre-built version** (the published npm package does not include the workspace header fix):
+#### 5. Attach the provider to the sandbox
+
+Attach the provider to the `opencode` sandbox from [Step 5](#step-5-create-a-sandbox). The sandbox keeps running and keeps its workspace; processes started after the attach get the credential and the rule:
 
 ```bash
-oc exec -n <your-namespace> opencode -c agent -- su -s /bin/bash sandbox -c \
-  'HOME=/home/sandbox opencode plugin @mlflow/opencode'
+openshell sandbox provider attach opencode opencode-mlflow --wait
+```
 
-oc exec -n <your-namespace> opencode -c agent -- bash -c '
-CACHED_CORE=$(find /home/sandbox/.cache/opencode/packages/@mlflow/opencode@latest/node_modules/@mlflow/core/dist -type d 2>/dev/null | head -1)
-CACHED_OC=$(find /home/sandbox/.cache/opencode/packages/@mlflow/opencode@latest/node_modules/@mlflow/opencode/dist -type d 2>/dev/null | head -1)
-[ -d "/opt/mlflow-plugin/core/dist" ] && [ -n "$CACHED_CORE" ] && cp -r /opt/mlflow-plugin/core/dist/* "$CACHED_CORE/"
-[ -d "/opt/mlflow-plugin/opencode/dist" ] && [ -n "$CACHED_OC" ] && cp -r /opt/mlflow-plugin/opencode/dist/* "$CACHED_OC/"
-echo "Plugin patched"
+`openshell policy get opencode --full` now lists a `_provider_opencode_mlflow` rule for `/usr/local/bin/opencode` to your MLflow host on port 443, limited to `POST /mlflow/v1/traces`.
+
+#### 6. Run OpenCode with tracing
+
+Inside the sandbox, `MLFLOW_TRACKING_TOKEN` holds the provider's placeholder, not the token. Replace `<experiment-id>` with the ID from step 3:
+
+```bash
+openshell sandbox exec opencode --workdir /sandbox/workspace -- bash -c '
+export OTEL_EXPORTER_OTLP_ENDPOINT="<mlflow-url>"
+export OTEL_EXPORTER_OTLP_HEADERS="authorization=Bearer ${MLFLOW_TRACKING_TOKEN},x-mlflow-experiment-id=<experiment-id>,x-mlflow-workspace=<your-namespace>"
+opencode run --standalone "What is 2+2? Reply with just the number."
 '
 ```
 
-**Inject the cluster service CA certificate** (required — OpenCode uses Bun, which does not honor `NODE_TLS_REJECT_UNAUTHORIZED`):
+`<mlflow-url>` is the value of `$MLFLOW_URL` from step 1. `--standalone` runs OpenCode's server in this process so it inherits the variables. For interactive sessions, OpenCode's background service is a separate process: set the same variables on it with `opencode service set env` (see OpenCode's troubleshooting documentation).
+
+#### 7. View traces
+
+Open `$MLFLOW_URL`, select your workspace (the namespace name), and open the experiment. Each OpenCode run appears as a trace.
+
+**Token rotation:** The token from `oc create token` expires (8 hours above). Before it expires, create a new one and update the provider:
 
 ```bash
-oc get configmap/openshift-service-ca.crt -n openshift-config-managed \
-  -o jsonpath='{.data.service-ca\.crt}' | \
-  oc exec -i -n <your-namespace> opencode -c agent -- bash -c 'cat > /tmp/service-ca.crt'
+MLFLOW_TRACKING_TOKEN=$(oc create token opencode-mlflow -n <your-namespace> --duration=8h) \
+  openshell provider update opencode-mlflow --credential MLFLOW_TRACKING_TOKEN
+
+openshell sandbox provider status opencode opencode-mlflow
 ```
 
-**Generate a service account token and create the MLflow experiment:**
-
-The OpenShell sandbox does not mount a standard Kubernetes SA token. Generate one externally:
-
-```bash
-TOKEN=$(oc create token ${OPENSHELL_NAME}-sandbox -n <your-namespace> --duration=8h)
-
-oc exec -n <your-namespace> opencode -c agent -- bash -c "
-export MLFLOW_TRACKING_URI='https://mlflow.<rhoai-namespace>.svc:8443/mlflow'
-export MLFLOW_TRACKING_TOKEN='$TOKEN'
-export MLFLOW_TRACKING_INSECURE_TLS=true
-export MLFLOW_WORKSPACE='<your-namespace>'
-export MLFLOW_EXPERIMENT_NAME='opencode-openshell-traces'
-
-python3 -c '
-import warnings; warnings.filterwarnings(\"ignore\")
-import os, mlflow
-mlflow.set_tracking_uri(os.environ[\"MLFLOW_TRACKING_URI\"])
-name = os.environ[\"MLFLOW_EXPERIMENT_NAME\"]
-exp = mlflow.get_experiment_by_name(name)
-eid = exp.experiment_id if exp else mlflow.create_experiment(name)
-print(f\"Experiment: {name} (ID: {eid})\")
-'
-"
-```
-
-Note the experiment ID from the output — you'll need it in the next step.
-
-#### 4. Run OpenCode with tracing
-
-Replace `<experiment-id>` with the ID from the previous step:
-
-```bash
-TOKEN=$(oc create token ${OPENSHELL_NAME}-sandbox -n <your-namespace> --duration=8h)
-
-oc exec -it -n <your-namespace> opencode -c agent -- su -s /bin/bash sandbox -c "
-export HOME=/home/sandbox
-export MLFLOW_TRACKING_URI='https://mlflow.<rhoai-namespace>.svc:8443/mlflow'
-export MLFLOW_TRACKING_TOKEN='$TOKEN'
-export MLFLOW_TRACKING_INSECURE_TLS=true
-export MLFLOW_WORKSPACE='<your-namespace>'
-export MLFLOW_EXPERIMENT_ID='<experiment-id>'
-export NODE_EXTRA_CA_CERTS=/tmp/service-ca.crt
-export NODE_TLS_REJECT_UNAUTHORIZED=0
-cd /workspace
-opencode
-"
-```
-
-Chat with OpenCode, then exit (`Ctrl+C`). The `@mlflow/opencode` plugin exports traces when the session ends.
-
-> **Important:** Use interactive `opencode` (not `opencode run`). The headless `run` command exits before the plugin can flush traces to MLflow.
-
-#### 5. View traces
-
-```bash
-oc get consolelink mlflow -o jsonpath='{.spec.href}'
-```
-
-Open the URL, select your workspace (the namespace name), and navigate to the experiment.
-
-> **Token expiry:** The SA token generated with `oc create token` has a limited lifetime (8 hours in the example above). For long-running sandboxes, generate a new token and re-export `MLFLOW_TRACKING_TOKEN` before it expires.
+The profile sets `stable_placeholder: true`, so the placeholder in the sandbox stays the same across updates: a running OpenCode process, including the background service, sends the new token once `provider status` reports the update as installed. Without it, only processes started after the update would get the new token.
 
 ---
 
@@ -845,9 +815,9 @@ For full A2A deployment instructions, see [deployment/README-a2a.md](deployment/
 
 ### OpenShell Sandbox
 
-- **SCC**: The sandbox pod requires the `privileged` SCC for the OpenShell supervisor (granted to the sandbox SA in [Step 3](#step-3-grant-the-privileged-scc)). The OpenCode process itself runs as the non-root `sandbox` user.
+- **SCC**: OpenShell 0.1 needs no `privileged` SCC. The driver runs the sandbox with a non-root UID and GID from the namespace's range, and the OpenCode process runs as the `sandbox` user.
 - **Auth**: The OpenShell gateway handles sandbox authentication via mTLS. No OAuth proxy is used.
-- **Secrets**: Model endpoint credentials are passed via the OpenCode config file written in [Step 8](#step-8-configure-opencode-and-test). For production, consider mounting credentials from a Kubernetes Secret.
+- **Secrets**: Model endpoint credentials are passed via the OpenCode config file written in [Step 7](#step-7-configure-opencode-and-test). For production, consider mounting credentials from a Kubernetes Secret.
 
 ---
 
@@ -872,7 +842,7 @@ The entrypoint script (`manifests/entrypoint.sh`) handles:
 
 | | OpenShell sandbox | Kustomize deployment |
 |--|-------------------|---------------------|
-| **Image** | `aipcc/agentic-ci/openshell` + npm flavor | `odh-opencode-rhel9` (Go binary) |
+| **Image** | Red Hat AI agentic OpenCode harness image (`quay.io/aipcc/base-images/agentic/opencode`) | `odh-opencode-rhel9` (Go binary) |
 | **Runtime** | Inside OpenShell gateway | Standalone pod on OpenShift |
 | **Auth** | OpenShell gateway | OpenShift OAuth proxy |
 | **Use case** | Sandboxed experimentation | Production RHOAI deployment |
@@ -902,13 +872,14 @@ The entrypoint script (`manifests/entrypoint.sh`) handles:
 
 | Field | Value |
 |-------|-------|
-| Base | `quay.io/aipcc/agentic-ci/openshell:0.3.27` |
-| OpenCode version | npm `opencode-ai@1.17.1` |
-| MLflow variant | Adds Python 3, `mlflow[kubernetes]==3.14.*`, pre-built `@mlflow/opencode` plugin |
+| Image | `quay.io/aipcc/base-images/agentic/opencode:2.4.3-1797260052`, pinned by digest in `Containerfile.openshell` |
+| OpenCode version | 2.4.3 (from the harness image) |
+| Policy | [`deployment/policy.yaml`](deployment/policy.yaml), copied to `/etc/openshell/policy.yaml` |
+| MLflow tracing | Same image; OpenCode exports traces over OTLP (see [OpenShell + MLflow Tracing](#openshell--mlflow-tracing)) |
 
 ### Version Pinning
 
-- **OpenCode**: pinned to a tagged release in the Containerfile `ARG`. Upgrades require a new image build and manifest update.
+- **OpenCode**: the OpenShell sandbox image takes OpenCode from the harness image; to upgrade, pick a newer tag from `quay.io/aipcc/base-images/agentic/opencode` and pin its digest in `Containerfile.openshell`. Upgrades require a new image build and manifest update.
 - **Base image**: pin to a specific tag for reproducible builds. Avoid `:latest` in production.
 - **Image tag in manifests**: pin to a specific tag or digest in production.
 
@@ -939,7 +910,7 @@ agents/opencode/
     │   ├── example/                  # Template for custom environments
     │   └── mlflow-tracing/           # MLflow tracing overlay
     ├── Containerfile.openshell       # OpenShell sandbox variant
-    ├── Containerfile.openshell-mlflow  # OpenShell sandbox + MLflow tracing variant
+    ├── policy.yaml                   # Default OpenShell sandbox policy
     ├── Containerfile.mlflow          # MLflow tracing image variant
     ├── Containerfile.a2a             # A2A agent card discovery variant
     ├── entrypoint-a2a.sh             # Entrypoint for A2A variant

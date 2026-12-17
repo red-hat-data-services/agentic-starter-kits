@@ -165,7 +165,7 @@ oc exec -it deployment/codex -- codex \
   "explain what 2+2 equals"
 ```
 
-> **Note:** Only interactive Codex fires the notify hook. `codex exec` (non-interactive) does not trigger hooks, so no traces are exported. This matches the behavior of Claude Code and OpenCode on RHOAI.
+> **Note:** Only interactive Codex fires the notify hook. `codex exec` (non-interactive) does not trigger hooks, so no traces are exported. Claude Code on RHOAI behaves the same way. OpenCode 2 in an OpenShell sandbox is different: its built-in OpenTelemetry export traces `opencode run --standalone` too (see the [OpenCode README](../../../opencode/README.md#openshell--mlflow-tracing)).
 
 ### Querying Traces
 
@@ -245,7 +245,7 @@ The `mlflow-codex setup --non-interactive` command writes to the project-level c
 
 ### Interactive Mode Only
 
-`codex exec` (non-interactive / scripted mode) does not fire the notify hook, so traces are not exported. Only interactive Codex (`oc exec -it ... codex "prompt"`) triggers the hook. This is a Codex CLI limitation, not specific to MLflow tracing — the same applies to Claude Code and OpenCode.
+`codex exec` (non-interactive / scripted mode) does not fire the notify hook, so traces are not exported. Only interactive Codex (`oc exec -it ... codex "prompt"`) triggers the hook. This is a Codex CLI limitation, not specific to MLflow tracing — the same applies to Claude Code. OpenCode 2's built-in OpenTelemetry export in an OpenShell sandbox does trace non-interactive runs.
 
 ### Model Tool Call Support
 
