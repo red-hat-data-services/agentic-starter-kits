@@ -100,6 +100,79 @@ should inspect the GitHub Actions run directly.
 6. Route the follow-up through the normal team remediation or backlog path
    because this MVP remains `notify-only`.
 
+### Deployment health-check failures
+
+When a `QG4` or `QG7` health check gives up after its retries
+(`HealthCheckError`), the test prints a diagnostics report to stderr before it
+fails. In `QG4` it appears under "Captured stderr call" for the failed test.
+In `QG7` it appears in the `Deploy btest agents` step log, before the
+behavioral tests run, because QG7 probes each agent while deploying it.
+The report starts with `==== Health check diagnostics for host=<host> ====`.
+It prints only the hostname from the health-check URL, never its scheme,
+userinfo, port, path, query or fragment, and prints `host=nonstandard` when
+the hostname is not a plain lowercase DNS name. It then holds, for up to three
+pods behind the route:
+
+- one line per pod: name, phase, ready containers out of the total, total
+  restarts, and the scheduled node (`spec.nodeName`) when it is a plain
+  hostname, for example
+  `pod pod-a phase=Running ready=0/1 restarts=3 node=worker-1.example.com`
+- one line per container: ready, restart count, waiting reason, and the
+  reason and exit code of the current and last termination, for example
+  `pod-a/agent ready=False restarts=3 waiting=CrashLoopBackOff last_terminated=Error(exit 1)`
+- for each pod that is not ready, its last 20 events as type, reason, count
+  and last time, for example
+  `pod-a event: type=Warning reason=BackOff count=5 last=2026-12-14T03:00:00Z`
+
+It resolves the pods from the route host in the current project, then the
+route's service, then the service's pod selector. A failed `oc` call prints
+only its subcommand and exit code or exception type, never its output, for
+example `oc get events: failed (exit 1)` or
+`oc get routes: failed (FileNotFoundError)`. What happens next depends on the
+call:
+
+- route lookup: a failure prints only its `failed` line and ends collection;
+  an agent served from another namespace or an external URL prints
+  `No route in the current project serves host=<host>.` and ends collection
+  before any pod lines
+- service name: a route whose service name is not a plain lowercase DNS name
+  prints `Service nonstandard is not a plain DNS name; not looked up.` and
+  ends collection before any `oc get service` call
+- service lookup: a failure prints only its `failed` line and ends
+  collection; a service without a selector prints
+  `Service <name> has no pod selector.` and ends collection before any pod
+  lines
+- pod lookup: a failure prints only its `failed` line, with no pod lines
+- event lookup for a pod: a failure prints its `failed` line, and that pod's
+  pod and container lines still print
+
+If collection stops on an unexpected error, the report ends with
+`(diagnostics aborted: <ExceptionType>)`. The original health-check error is
+always the one raised.
+
+This repository is public and so are its CI logs, so the report prints no
+free text. It leaves out container logs, `oc describe` output, the
+`oc get pods -o wide` table, `oc` stderr, exception messages, event and
+termination messages, env, args and annotations. Every value comes from a
+structured Kubernetes field: a phase, type or reason that is not a plain word
+prints as `nonstandard`, a timestamp that does not look like one prints as
+`unknown`, and a node name that is not a plain hostname is left out. The whole
+report still goes through the secret redaction in `tests/integration/utils.py`
+as a safety net.
+
+To see the application error, the event messages or why an `oc` call failed,
+someone with access to the `ci-testing` namespace runs these, using the pod
+and container names from the report:
+
+```bash
+# event messages and the full pod description
+oc describe pod <pod> -n ci-testing
+oc get events -n ci-testing --field-selector involvedObject.name=<pod>
+# application logs, and the crash that caused the last restart
+oc logs <pod> -c <container> -n ci-testing --tail=200
+oc logs <pod> -c <container> -n ci-testing --previous --tail=200
+```
+
 ## Proposed Team SLA (discussion item)
 
 | Severity bucket | Current signal mapping | Proposed acknowledgement window | Proposed triage target |
