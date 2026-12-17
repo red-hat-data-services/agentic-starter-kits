@@ -1,10 +1,15 @@
 generate_response_task:
+  # The related-topics sentence matches rule 3 in agents.yaml; keep them in sync.
   description: >
     Respond to user prompt: {user_prompt}.
     You may call the Web Search tool once if the question needs external information.
     After receiving a tool result, give your Final Answer immediately — do not call
-    the tool again. If the tool result does not answer the question, use your own
-    knowledge and say "Based on my knowledge".
+    the tool again. Include the facts from the tool result in your Final Answer
+    whenever they relate to the question's topic, then add your own knowledge where
+    the result falls short. Questions about deploying, hosting, serving or running
+    AI/ML models, applications or Kubernetes always count as related. Only if the
+    tool result is about a clearly different topic (for example weather or cooking),
+    say the search found nothing relevant and answer from your own knowledge.
     For greetings or casual messages, respond directly without tools.
   expected_output: >
     A concise, helpful, and polite response to: {user_prompt}

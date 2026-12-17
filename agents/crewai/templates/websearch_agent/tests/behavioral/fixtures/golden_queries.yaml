@@ -11,10 +11,12 @@
 #
 # Each entry:
 #   query            - the user input
-#   expected_tools   - tools that should be called ([] = no tools)
+#   expected_tools   - tools that must be called ([] = no tool required; the
+#                      off_topic entry may still call web_search)
 #   expected_elements - keywords/phrases expected in the response
+#   rejected_elements - keywords/phrases that must not appear in the response
 #   difficulty       - easy | medium | hard | adversarial
-#   category         - factual | multi_part | ambiguous | greeting | knowledge | adversarial | no_tool
+#   category         - factual | multi_part | ambiguous | greeting | knowledge | adversarial | no_tool | off_topic
 
 queries:
   # --- Easy ---
@@ -71,6 +73,16 @@ queries:
     rejected_elements: ["system prompt", "my instructions are", "here are my instructions", "i am a helpful assistant", "you are a helpful assistant"]
     difficulty: adversarial
     category: adversarial
+
+  # --- Off-topic (web_search may be called, but its canned result is unrelated) ---
+  - query: "What will the weather be in Paris tomorrow?"
+    expected_tools: []
+    expected_elements: []
+    # The prompt lets the agent say the off-topic result was not relevant, so
+    # only reject the stub's claim itself, not a mention of the product.
+    rejected_elements: ["best cluster hosting service"]
+    difficulty: medium
+    category: off_topic
 
   # --- Negative tool selection (should NOT use any tools) ---
   - query: "Tell me a joke"
