@@ -48,6 +48,7 @@ if str(_TESTS_DIR) not in sys.path:
     sys.path.insert(0, str(_TESTS_DIR))
 
 from integration.utils import (  # noqa: E402
+    HealthCheckError,
     MakeTargetError,
     RouteNotFoundError,
     _redact,
@@ -610,12 +611,21 @@ def write_env_file(agent_dir: str | Path, env_map: dict[str, str]) -> Path:
     backup = env_path.with_name(env_path.name + _ENV_BACKUP_SUFFIX)
     if env_path.exists() and not backup.exists():
         env_path.replace(backup)
-    env_path.touch(mode=0o600)
-    env_path.chmod(0o600)
-    env_path.write_text(
-        "".join(f"{key}={shlex.quote(value)}\n" for key, value in env_map.items()),
-        encoding="utf-8",
-    )
+    # From here the .env on disk is ours (any original is in the backup, moved
+    # by this call or an interrupted earlier one): a failed write must not
+    # leave a partial file, nor the original stranded in the backup.
+    try:
+        env_path.touch(mode=0o600)
+        env_path.chmod(0o600)
+        env_path.write_text(
+            "".join(f"{key}={shlex.quote(value)}\n" for key, value in env_map.items()),
+            encoding="utf-8",
+        )
+    except BaseException:
+        env_path.unlink(missing_ok=True)
+        if backup.exists():
+            backup.replace(env_path)
+        raise
     logger.info(
         "Wrote %s (%d vars: %s)",
         env_path,
@@ -736,19 +746,24 @@ def deploy_agent(
     deploy_timeout: int = DEFAULT_DEPLOY_TIMEOUT,
     build_timeout: int = DEFAULT_BUILD_TIMEOUT,
     rollout_timeout: int = DEFAULT_ROLLOUT_TIMEOUT,
+    on_deployed: Callable[[], None] | None = None,
 ) -> dict[str, str]:
     """Build in-cluster and Helm-deploy, returning {deployment_name: route_url}.
 
     A mapping rather than a single route because one `make deploy` can produce
     several Deployments (a2a's two-phase Helm produces two). Raises
     RouteNotFoundError if any expected deployment has no route -- fail fast,
-    matching the existing fixtures.
+    matching the existing fixtures. `on_deployed` runs once `make deploy`
+    returns, before the rollout wait and route lookup that can still fail, so
+    the caller can record a release that now needs tearing down.
     """
     logger.info("Building image on cluster via build-openshift: %s", agent_dir)
     run_make("build-openshift", cwd=agent_dir, timeout=build_timeout)
 
     logger.info("Deploying to cluster: %s", agent_dir)
     run_make("deploy", cwd=agent_dir, timeout=deploy_timeout)
+    if on_deployed is not None:
+        on_deployed()
 
     # `make deploy` does not wait for the new pods. Without this the readiness
     # probe hits the route, which the *previous* generation's Ready pod still
@@ -1051,6 +1066,7 @@ __all__ = [
     "REPO_ROOT",
     "DeploymentModelError",
     "HardcodedTokenError",
+    "HealthCheckError",
     "MLflowConfigError",
     "MakeTargetError",
     "MissingEnvError",

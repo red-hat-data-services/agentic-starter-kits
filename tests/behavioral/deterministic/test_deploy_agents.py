@@ -6,6 +6,7 @@ from pathlib import Path
 
 import deploy_agents
 import deploy_btest_agents
+import httpx
 import pytest
 from deploy_agents import (
     EXCLUDED_AGENTS,
@@ -447,6 +448,76 @@ def test_remove_env_file_leaves_nothing_behind(tmp_path: Path) -> None:
     assert list(tmp_path.iterdir()) == []
 
 
+def _fail_env_writes(monkeypatch) -> None:
+    """Path.write_text raises for a .env, as on a full disk."""
+    real = Path.write_text
+
+    def write_text(self, *a, **k):
+        if self.name == ".env":
+            raise OSError(28, "No space left on device")
+        return real(self, *a, **k)
+
+    monkeypatch.setattr(Path, "write_text", write_text)
+
+
+def test_failed_env_write_puts_the_original_back(monkeypatch, tmp_path: Path) -> None:
+    # The original was already moved aside; with no cleanup scope around the
+    # call, a failed write would leave it stranded in the backup.
+    (tmp_path / ".env").write_text("MINE=keep\n", encoding="utf-8")
+    _fail_env_writes(monkeypatch)
+
+    with pytest.raises(OSError, match="No space left"):
+        deploy_agents.write_env_file(tmp_path, {"API_KEY": "k"})
+
+    monkeypatch.undo()
+    assert (tmp_path / ".env").read_text() == "MINE=keep\n"
+    assert [p.name for p in tmp_path.iterdir()] == [".env"]
+
+
+def test_failed_env_write_leaves_no_partial_env(monkeypatch, tmp_path: Path) -> None:
+    _fail_env_writes(monkeypatch)
+
+    with pytest.raises(OSError, match="No space left"):
+        deploy_agents.write_env_file(tmp_path, {"API_KEY": "k"})
+
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_failed_second_env_write_puts_the_original_back(
+    monkeypatch, tmp_path: Path
+) -> None:
+    # An interrupted run left our .env plus the stash; this call does not
+    # move anything, but a failed write must still hand the original back.
+    (tmp_path / ".env").write_text("MINE=keep\n", encoding="utf-8")
+    deploy_agents.write_env_file(tmp_path, {"API_KEY": "old"})
+    _fail_env_writes(monkeypatch)
+
+    with pytest.raises(OSError, match="No space left"):
+        deploy_agents.write_env_file(tmp_path, {"API_KEY": "k"})
+
+    monkeypatch.undo()
+    assert (tmp_path / ".env").read_text() == "MINE=keep\n"
+    assert [p.name for p in tmp_path.iterdir()] == [".env"]
+
+
+def test_failed_stash_keeps_the_original_in_place(monkeypatch, tmp_path: Path) -> None:
+    # A failure before the move must not be cleaned up: the .env on disk is
+    # still the developer's own.
+    (tmp_path / ".env").write_text("MINE=keep\n", encoding="utf-8")
+
+    def replace_fails(self, target):
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(Path, "replace", replace_fails)
+
+    with pytest.raises(PermissionError):
+        deploy_agents.write_env_file(tmp_path, {"API_KEY": "k"})
+
+    monkeypatch.undo()
+    assert (tmp_path / ".env").read_text() == "MINE=keep\n"
+    assert [p.name for p in tmp_path.iterdir()] == [".env"]
+
+
 def test_write_env_file_quotes_awkward_values(tmp_path: Path) -> None:
     deploy_agents.write_env_file(tmp_path, {"MODEL_ID": "a b", "API_KEY": "x'y"})
     written = (tmp_path / ".env").read_text()
@@ -637,6 +708,397 @@ def test_deploy_agent_waits_for_the_rollout_before_probing(monkeypatch) -> None:
         "oc:rollout status",
         "route:langgraph-react-agent",
     ]
+
+
+def test_deploy_one_reprobes_the_route_after_the_token_restart(
+    monkeypatch, tmp_path: Path
+) -> None:
+    # The token refresh rolls the pod. Until the router drops the old pod's IP,
+    # a request can land on the dead endpoint and come back as the router's
+    # HTML 503 after its connect retries (~20s). QG7 hit this on the first test
+    # of three runs, so the route must answer again before the tests start.
+    calls: list[str] = []
+
+    def rec(tag):
+        return lambda *a, **k: calls.append(tag)
+
+    monkeypatch.setattr(deploy_btest_agents, "load_agent_name", lambda d: "agent")
+    monkeypatch.setattr(deploy_btest_agents, "build_env_map_for", lambda *a: {})
+    monkeypatch.setattr(deploy_btest_agents, "write_env_file", rec("env"))
+    monkeypatch.setattr(
+        deploy_btest_agents,
+        "deploy_agent",
+        lambda *a, **k: {"agent-a": "https://a", "agent-b": "https://b"},
+    )
+    monkeypatch.setattr(
+        deploy_btest_agents,
+        "readiness_probe",
+        lambda d: deploy_agents.ReadinessProbe("/health", None),
+    )
+    monkeypatch.setattr(
+        deploy_btest_agents,
+        "probe_agent",
+        lambda url, probe: calls.append(f"probe:{url}"),
+    )
+    monkeypatch.setattr(
+        deploy_btest_agents,
+        "probe_until_stable",
+        lambda url, probe: calls.append(f"stable:{url}"),
+    )
+    monkeypatch.setattr(deploy_btest_agents, "verify_tracing_enabled", rec("tracing"))
+    monkeypatch.setattr(deploy_btest_agents, "refresh_mlflow_token", rec("refresh"))
+
+    target = AgentTarget(
+        agent_id="x/templates/agent",
+        url_env_var="AGENT_URL",
+        deployment_name="agent-a",
+        namespace="ci-testing",
+        agent_dir=tmp_path,
+    )
+    deploy_btest_agents._deploy_one(
+        target,
+        namespace="ci-testing",
+        tracking_uri="https://mlflow",
+        token="t",
+        record=deploy_btest_agents._DeployedRecord(tmp_path / "deployed.txt"),
+    )
+
+    assert calls == [
+        "env",
+        "probe:https://a",
+        "probe:https://b",
+        "tracing",
+        "refresh",
+        "stable:https://a",
+        "stable:https://b",
+    ]
+
+
+def _stub_probe_outcomes(monkeypatch, outcomes: list[bool]) -> list[int]:
+    """probe_agent succeeds or raises per `outcomes`; returns its retries args."""
+    seen: list[int] = []
+    pending = iter(outcomes)
+
+    def fake_probe_agent(url, probe, *, retries):
+        seen.append(retries)
+        if not next(pending):
+            raise deploy_btest_agents.HealthCheckError(url, retries)
+        return {"status": "healthy"}
+
+    monkeypatch.setattr(deploy_btest_agents, "probe_agent", fake_probe_agent)
+    monkeypatch.setattr(deploy_btest_agents.time, "sleep", lambda s: None)
+    return seen
+
+
+def test_probe_until_stable_resets_the_streak_on_a_failure(monkeypatch) -> None:
+    # A router still rotating a stale endpoint answers some probes and drops
+    # others; one success is not proof the route is settled.
+    seen = _stub_probe_outcomes(monkeypatch, [True, True, False, True, True, True])
+
+    deploy_btest_agents.probe_until_stable("https://a", None, successes=3)
+
+    assert len(seen) == 6
+    assert set(seen) == {1}
+
+
+def test_probe_until_stable_needs_exactly_the_streak_length(monkeypatch) -> None:
+    seen = _stub_probe_outcomes(monkeypatch, [True, True, True, True])
+
+    deploy_btest_agents.probe_until_stable("https://a", None, successes=3)
+
+    assert len(seen) == 3
+
+
+def test_probe_until_stable_treats_an_unhealthy_payload_as_a_failure(
+    monkeypatch,
+) -> None:
+    # The route answers but /health is not "healthy" yet (probe.check raises).
+    calls: list[str] = []
+
+    def fake_probe_agent(url, probe, *, retries):
+        calls.append(url)
+        if len(calls) == 1:
+            raise AssertionError("/health status is 'starting', not 'healthy'")
+        return {"status": "healthy"}
+
+    monkeypatch.setattr(deploy_btest_agents, "probe_agent", fake_probe_agent)
+    monkeypatch.setattr(deploy_btest_agents.time, "sleep", lambda s: None)
+
+    deploy_btest_agents.probe_until_stable("https://a", None, successes=2)
+
+    assert len(calls) == 3
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        httpx.RemoteProtocolError("Server disconnected without sending a response"),
+        httpx.ReadError("Connection reset by peer"),
+        json.JSONDecodeError("Expecting value", "<html>", 0),
+    ],
+    ids=["remote-protocol", "read", "non-json-body"],
+)
+def test_probe_until_stable_resets_the_streak_on_other_transient_errors(
+    monkeypatch, error: Exception
+) -> None:
+    # health_check only wraps HTTPStatusError, ConnectError and TimeoutException;
+    # a dropped connection or an HTML 200 body from a rotating endpoint escapes
+    # it unwrapped and must reset the streak, not abort the deploy.
+    calls: list[str] = []
+
+    def fake_probe_agent(url, probe, *, retries):
+        calls.append(url)
+        if len(calls) == 2:
+            raise error
+        return {"status": "healthy"}
+
+    monkeypatch.setattr(deploy_btest_agents, "probe_agent", fake_probe_agent)
+    monkeypatch.setattr(deploy_btest_agents.time, "sleep", lambda s: None)
+
+    deploy_btest_agents.probe_until_stable("https://a", None, successes=2)
+
+    assert len(calls) == 4
+
+
+def test_probe_until_stable_gives_up_after_max_attempts(monkeypatch) -> None:
+    seen = _stub_probe_outcomes(monkeypatch, [True, False] * 5)
+
+    with pytest.raises(deploy_btest_agents.HealthCheckError, match="https://a"):
+        deploy_btest_agents.probe_until_stable(
+            "https://a", None, successes=2, max_attempts=10
+        )
+    assert len(seen) == 10
+
+
+def _env_agent(tmp_path: Path, name: str) -> AgentTarget:
+    """An agent dir holding a developer's own .env."""
+    agent_dir = tmp_path / name
+    agent_dir.mkdir()
+    (agent_dir / ".env").write_text(f"MINE={name}\n", encoding="utf-8")
+    return AgentTarget(
+        agent_id=f"x/templates/{name}",
+        url_env_var="AGENT_URL",
+        deployment_name=name,
+        namespace="ci-testing",
+        agent_dir=agent_dir,
+    )
+
+
+def _stub_cluster(monkeypatch, **overrides) -> None:
+    stubs = {
+        "current_namespace": lambda: "ci-testing",
+        "ensure_mlflow_namespace_label": lambda ns: True,
+        "resolve_mlflow_tracking_uri": lambda ns: "https://mlflow",
+        "oc_token": lambda: "t",
+        "is_flow_import": lambda d: False,
+        "load_agent_name": lambda d: "agent",
+        "build_env_map_for": lambda *a: {"API_KEY": "k"},
+        "undeploy_agent": lambda d: True,
+        **overrides,
+    }
+    for name, value in stubs.items():
+        monkeypatch.setattr(deploy_btest_agents, name, value)
+
+
+def test_failed_post_restart_probe_keeps_the_developers_env(
+    monkeypatch, tmp_path: Path
+) -> None:
+    # The worker restored the original .env on failure, then --undeploy ran
+    # remove_env_file again for the recorded agent and deleted that original.
+    monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
+    target = _env_agent(tmp_path, "agent")
+
+    def deploy_ok(*a, on_deployed, **k):
+        # The real deploy_agent records the agent through on_deployed.
+        on_deployed()
+        return {"agent": "https://a"}
+
+    def restart_probe_fails(url, probe):
+        raise deploy_btest_agents.HealthCheckError(url, 1)
+
+    _stub_cluster(
+        monkeypatch,
+        deploy_agent=deploy_ok,
+        readiness_probe=lambda d: deploy_agents.ReadinessProbe("/health", None),
+        probe_agent=lambda url, probe: {"status": "healthy"},
+        verify_tracing_enabled=lambda *a, **k: None,
+        refresh_mlflow_token=lambda *a, **k: [],
+        probe_until_stable=restart_probe_fails,
+    )
+
+    assert deploy_btest_agents.run_deploy([target], workers=1) == 1
+    assert deploy_btest_agents.run_undeploy([target]) == 0
+
+    assert (target.agent_dir / ".env").read_text() == "MINE=agent\n"
+    assert sorted(p.name for p in target.agent_dir.iterdir()) == [".env"]
+
+
+def test_failed_build_still_restores_the_developers_env(
+    monkeypatch, tmp_path: Path
+) -> None:
+    # Nothing was recorded, so --undeploy never sees this agent: the worker
+    # itself has to put the original .env back.
+    monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
+    target = _env_agent(tmp_path, "agent")
+
+    def build_fails(*a, **k):
+        raise RuntimeError("build-openshift failed")
+
+    _stub_cluster(monkeypatch, deploy_agent=build_fails)
+
+    assert deploy_btest_agents.run_deploy([target], workers=1) == 1
+
+    assert (target.agent_dir / ".env").read_text() == "MINE=agent\n"
+    assert sorted(p.name for p in target.agent_dir.iterdir()) == [".env"]
+
+
+def test_missing_env_var_keeps_the_developers_env(monkeypatch, tmp_path: Path) -> None:
+    # build_env_map_for raises before write_env_file stashes anything, so the
+    # .env on disk is still the developer's own; cleaning up would delete it.
+    monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
+    target = _env_agent(tmp_path, "agent")
+
+    def missing_api_key(*a):
+        raise MissingEnvError(target.agent_dir, ["API_KEY"])
+
+    _stub_cluster(monkeypatch, build_env_map_for=missing_api_key)
+
+    assert deploy_btest_agents.run_deploy([target], workers=1) == 1
+
+    assert (target.agent_dir / ".env").read_text() == "MINE=agent\n"
+    assert sorted(p.name for p in target.agent_dir.iterdir()) == [".env"]
+
+
+def test_duplicate_explicit_ids_are_selected_once() -> None:
+    react = "langgraph/templates/react_agent"
+    selected = select_agents(_targets(), [react, react])
+
+    assert [t.agent_id for t in selected] == [react]
+
+
+def test_rerun_after_interrupted_teardown_keeps_restored_envs(
+    monkeypatch, tmp_path: Path
+) -> None:
+    # The first teardown restores a's original .env, then dies on b. The record
+    # still lists a, so a rerun must not remove a's .env a second time.
+    monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
+    a, b = _env_agent(tmp_path, "a"), _env_agent(tmp_path, "b")
+    for target in (a, b):
+        deploy_agents.write_env_file(target.agent_dir, {"API_KEY": "k"})
+    record = deploy_btest_agents._DeployedRecord(tmp_path / "qg7-deployed.txt")
+    record.reset()
+    record.add(a.agent_id)
+    record.add(b.agent_id)
+
+    def interrupted_on_b(agent_dir):
+        if Path(agent_dir) == b.agent_dir:
+            raise KeyboardInterrupt
+        return True
+
+    _stub_cluster(monkeypatch, undeploy_agent=interrupted_on_b)
+    with pytest.raises(KeyboardInterrupt):
+        deploy_btest_agents.run_undeploy([a, b])
+
+    undeployed: list[Path] = []
+    _stub_cluster(monkeypatch, undeploy_agent=lambda d: undeployed.append(Path(d)))
+    assert deploy_btest_agents.run_undeploy([a, b]) == 0
+
+    assert undeployed == [b.agent_dir]
+    for target in (a, b):
+        name = target.agent_dir.name
+        assert (target.agent_dir / ".env").read_text() == f"MINE={name}\n"
+        assert sorted(p.name for p in target.agent_dir.iterdir()) == [".env"]
+    assert not record.path.exists()
+
+
+def test_teardown_handles_a_duplicated_record_entry_once(
+    monkeypatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
+    target = _env_agent(tmp_path, "agent")
+    deploy_agents.write_env_file(target.agent_dir, {"API_KEY": "k"})
+    record = deploy_btest_agents._DeployedRecord(tmp_path / "qg7-deployed.txt")
+    record.reset()
+    record.add(target.agent_id)
+    record.add(target.agent_id)
+
+    undeployed: list[Path] = []
+    _stub_cluster(monkeypatch, undeploy_agent=lambda d: undeployed.append(Path(d)))
+    assert deploy_btest_agents.run_undeploy([target]) == 0
+
+    assert undeployed == [target.agent_dir]
+    assert (target.agent_dir / ".env").read_text() == "MINE=agent\n"
+
+
+def test_failed_record_rewrite_keeps_every_entry(monkeypatch, tmp_path: Path) -> None:
+    # An in-place rewrite truncates first; dying mid-write would drop entries
+    # whose releases --undeploy then never tears down.
+    record = deploy_btest_agents._DeployedRecord(tmp_path / "qg7-deployed.txt")
+    record.reset()
+    for agent_id in ("x/a", "x/b", "x/c"):
+        record.add(agent_id)
+    real = Path.write_text
+
+    def truncate_then_fail(self, *a, **k):
+        real(self, "", encoding="utf-8")
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(Path, "write_text", truncate_then_fail)
+    with pytest.raises(OSError, match="No space left"):
+        record.discard("x/a")
+    monkeypatch.undo()
+
+    assert record.read() == ["x/a", "x/b", "x/c"]
+    assert [p.name for p in tmp_path.iterdir()] == ["qg7-deployed.txt"]
+
+
+def test_deploy_agent_reports_the_helm_deploy_before_the_rollout(monkeypatch) -> None:
+    # Once `make deploy` returns, the release and its secrets exist; a rollout
+    # or route failure after that must still leave the agent tearable-down.
+    calls: list[str] = []
+
+    def fake_oc(args, **kwargs):
+        raise subprocess.CalledProcessError(1, args)
+
+    monkeypatch.setattr(
+        deploy_agents, "run_make", lambda target, **k: calls.append(f"make:{target}")
+    )
+    monkeypatch.setattr(deploy_agents, "_oc", fake_oc)
+
+    with pytest.raises(subprocess.CalledProcessError):
+        deploy_agents.deploy_agent(
+            REACT_AGENT,
+            "ci-testing",
+            deployment_names=["langgraph-react-agent"],
+            on_deployed=lambda: calls.append("deployed"),
+        )
+
+    assert calls == ["make:build-openshift", "make:deploy", "deployed"]
+
+
+def test_failed_rollout_after_helm_deploy_is_torn_down(
+    monkeypatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
+    target = _env_agent(tmp_path, "agent")
+
+    def helm_ok_rollout_fails(*a, on_deployed, **k):
+        on_deployed()
+        raise RuntimeError("rollout status timed out")
+
+    undeployed: list[Path] = []
+    _stub_cluster(
+        monkeypatch,
+        deploy_agent=helm_ok_rollout_fails,
+        undeploy_agent=lambda d: undeployed.append(Path(d)),
+    )
+
+    assert deploy_btest_agents.run_deploy([target], workers=1) == 1
+    assert deploy_btest_agents.run_undeploy([target]) == 0
+
+    assert undeployed == [target.agent_dir]
+    assert (target.agent_dir / ".env").read_text() == "MINE=agent\n"
+    assert sorted(p.name for p in target.agent_dir.iterdir()) == [".env"]
 
 
 def test_agentic_rag_prefers_the_ogx_endpoint() -> None:
