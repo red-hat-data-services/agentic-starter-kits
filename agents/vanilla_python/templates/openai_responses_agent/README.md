@@ -16,6 +16,27 @@ endpoint that serves it. Chat Completions-only endpoints also work: when `/v1/re
 agent automatically retries over `POST /v1/chat/completions` (see the fallback notes in
 [LLM API Surfaces](../../../../docs/llm-api-surfaces.md)).
 
+### How the loop reads the model's output
+
+The system prompt in `src/openai_responses_agent/agent.py` teaches the model a plain-text format, and `query()` acts on it:
+
+- Each line that starts with `Action: tool_name("arg")` runs that tool. Leading indentation is ignored, and one turn may
+  contain several `Action:` lines; their results come back together as one `Observation:`.
+- A reply with no `Action:` line ends the loop. If it has an `Answer:` line, `query()` returns the text from that line on
+  (so a `Thought:` line before it is dropped); otherwise it returns the whole reply. Scanning for actions stops at the
+  first `Answer:` line, so an action quoted inside an answer does not run.
+- Lines inside a fenced code block (between ```` ``` ```` lines) are quoted text, so an `Action:` or `Answer:` line there
+  is ignored. A line of inline code such as ```` ```name``` ```` opens no block, and a block closes only on a bare fence at
+  least as long as the one that opened it. If a reply's only `Action:` lines are quoted, none run and a warning is logged.
+
+With the bundled tools, the prompt asks for `search_price` when a question mentions prices, `search_reviews` when it
+mentions reviews, ratings or quality, and both when it asks which product or brand is better or the better value. These
+rules and the example sessions are included only when both `search_price` and `search_reviews` are registered. If you
+also register your own tools, the rule for questions that are not about products says only that they need no
+`search_price` or `search_reviews` actions, so your tools stay usable. With only other tools, the prompt lists their
+source and describes the `Action:` and `Answer:` format without examples. Either way, add rules and examples for your
+tools in `setup_system_prompt()`.
+
 ---
 
 ## Prerequisites
@@ -255,6 +276,14 @@ curl -sN -X POST http://localhost:8000/chat/completions \
   -H "Content-Type: application/json" \
   -d '{"messages": [{"role": "user", "content": "How much does a Lenovo Laptop cost and what are the reviews?"}], "stream": true}'
 ```
+
+Each tool call the agent makes arrives as its own chunk, before the chunk with the answer text:
+
+- A tool call is one entry in `delta.tool_calls`, with a unique `id` (`call_...`) and an `index` that starts at 0 and
+  goes up by one for each call in the response, across loop turns. Clients that merge tool-call deltas by `index` keep
+  every call separate.
+- When the tool runs, its output follows in a chunk with `delta.role` set to `tool` and `delta.tool_call_id` set to that call's `id`,
+  so two calls to the same tool can be told apart.
 
 Pretty Printed Stream:
 

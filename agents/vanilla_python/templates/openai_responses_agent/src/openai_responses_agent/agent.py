@@ -13,7 +13,7 @@ import logging
 import re
 from io import StringIO
 from os import getenv
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 
 from dotenv import load_dotenv
 from openai import APIStatusError, OpenAI
@@ -22,6 +22,8 @@ from openai_responses_agent.tools import search_price, search_reviews
 from openai_responses_agent.tracing import wrap_func_with_mlflow_trace
 
 logger = logging.getLogger(__name__)
+
+_FENCE_RE = re.compile(r"(`{3,})(.*)")
 
 
 def get_agent_closure(
@@ -207,6 +209,56 @@ class AIAgent:
         """Convert a function to its source code string."""
         return inspect.getsource(func)
 
+    @staticmethod
+    def _unfenced_lines(text: str) -> Iterator[tuple[int, str]]:
+        """Yield (index, stripped line) for each line outside ``` fenced code blocks.
+
+        Fences follow CommonMark for backticks: an opening fence's info string has
+        no backtick, so a line of inline code such as ```x``` opens nothing. A block
+        closes only on a bare fence at least as long as the one that opened it, so
+        ```python inside a block is content and a ```` block can quote a ``` example.
+        """
+        open_fence = 0  # backtick count of the open fence; 0 when outside a block
+        for i, line in enumerate(text.split("\n")):
+            stripped = line.strip()
+            fence = _FENCE_RE.match(stripped)
+            if open_fence:
+                if fence and len(fence[1]) >= open_fence and not fence[2]:
+                    open_fence = 0
+                continue
+            if fence and "`" not in fence[2]:
+                open_fence = len(fence[1])
+                continue
+            yield i, stripped
+
+    def _find_actions(self, text: str) -> list[re.Match[str]]:
+        """Return Action matches, one per line, ignoring leading indentation.
+
+        Scanning stops at the first Answer line: anything after it is part of the
+        answer, such as a quoted example, and must not run. Lines inside fenced
+        code blocks are quoted text too and are skipped.
+        """
+        matches = []
+        for _, stripped in self._unfenced_lines(text):
+            if stripped.lower().startswith("answer:"):
+                break
+            if m := self.action_re.match(stripped):
+                matches.append(m)
+        return matches
+
+    def _find_answer(self, text: str) -> str | None:
+        """Return the text after the first Answer: line outside a code fence.
+
+        The answer runs from that line to the end of the reply, so a Thought line
+        before it is dropped and a multi-line answer is kept whole.
+        """
+        lines = text.split("\n")
+        for i, stripped in self._unfenced_lines(text):
+            if stripped.lower().startswith("answer:"):
+                rest = [stripped[len("answer:") :], *lines[i + 1 :]]
+                return "\n".join(rest).strip()
+        return None
+
     def _parse_arguments(self, args_str: str) -> list[str]:
         """Parse comma-separated arguments handling quoted strings."""
         reader = csv.reader(StringIO(args_str))
@@ -340,16 +392,7 @@ class AIAgent:
                 result = self._execute()
                 self.messages.append({"role": "assistant", "content": result})
 
-                if result.lower().startswith("answer:"):
-                    idx = result.lower().find("answer:")
-                    return result[idx + len("answer:") :].strip()
-
-                actions = [
-                    m
-                    for line in result.split("\n")
-                    for m in [self.action_re.match(line)]
-                    if m
-                ]
+                actions = self._find_actions(result)
 
                 if actions:
                     observations = []
@@ -390,7 +433,18 @@ class AIAgent:
 
                     next_prompt = "Observation: " + " | ".join(observations)
                 else:
-                    # No Action: line – treat the whole response as the final answer
+                    answer = self._find_answer(result)
+                    if answer is not None:
+                        return answer
+                    if any(
+                        self.action_re.match(line.strip())
+                        for line in result.split("\n")
+                    ):
+                        logger.warning(
+                            "Reply has Action lines only inside code fences or "
+                            "after Answer:, so none ran"
+                        )
+                    # No Answer: or Action: line, so the whole reply is the answer
                     return result.strip() if result else None
 
         except APIStatusError:
@@ -412,40 +466,78 @@ class AIAgent:
         Observation will be the result of running those actions.
 
         Your available actions are:
-        {}
+        {}"""
+
+        # The rules and examples below are written for the bundled shopping
+        # tools; an agent with other tools gets only the generic loop above.
+        shopping_rules = """
+
+        Gather everything the question needs before you answer, for every product or
+        brand it names. If the question mentions prices, use search_price. If it
+        mentions reviews, ratings or quality, use search_reviews. A question that
+        mentions both needs both. When a question asks which product or brand is better
+        or offers the better value, the answer depends on both price and quality, so use
+        both tools even if it does not mention them. Questions that are not about
+        products or brands need no actions. You may write several Action lines in one
+        turn.
 
         Example session:
 
         [Question: How much does a Lenovo Laptop costs?
-        Thought: I should look the Laptop price using get_average_price
+        Thought: I should look up the Lenovo price using search_price
 
-        Action: get_average_price("Lenovo")
+        Action: search_price("Lenovo")
         PAUSE
 
         You will be called again with this:
 
-        Observation: A lenovo laptop average price is $400
+        Observation: Price of Lenovo is $400
 
         You then output:
 
         Answer: A lenovo laptop costs $400
         ,
-        Questions: How much does a Lenovo Laptop costs and what are the reviews?
-        Thought: I need to find out both the price and the reviews for a Lenovo laptop. I will first search for the price and then look for the reviews.
+        Question: How much does a Lenovo Laptop costs and what are the reviews?
+        Thought: The question asks for the price and the reviews, so I need both lookups.
 
         Action: search_price("Lenovo")
+        Action: search_reviews("Lenovo")
         PAUSE
-        -- running search_price ['Lenovo']
-        Observation: Price of Lenovo is $400
-        Result: Action: search_reviews("Lenovo")
-        PAUSE
-        -- running search_reviews ['Lenovo']
-        Observation: Reviews of Lenovo are good
-        Result: Answer: A Lenovo laptop costs $400 and the reviews are good.
-        Final answer: A Lenovo laptop costs $400 and the reviews are good.]
 
-        """.strip()
+        Observation: Price of Lenovo is $400 | Reviews of Lenovo are good
+
+        Answer: A Lenovo laptop costs $400 and the reviews are good.
+        ,
+        Question: Which brand offers the best value - Lenovo or Dell?
+        Thought: Value depends on price and quality, so I need the price and the reviews of both brands.
+
+        Action: search_price("Lenovo")
+        Action: search_price("Dell")
+        Action: search_reviews("Lenovo")
+        Action: search_reviews("Dell")
+        PAUSE
+
+        Observation: Price of Lenovo is $400 | Price of Dell is $400 | Reviews of Lenovo are good | Reviews of Dell are good
+
+        Answer: Lenovo and Dell offer the same value: both cost $400 and both have good reviews, so neither is the better buy.]
+
+        """
+        shopping_tools = {"search_price", "search_reviews"}
+        if shopping_tools == self.tools.keys():
+            prompt += shopping_rules
+        elif shopping_tools <= self.tools.keys():
+            # Other tools may serve questions that are not about products.
+            prompt += shopping_rules.replace(
+                "products or brands need no actions.",
+                "products or brands need no search_price or search_reviews actions.",
+            )
+        else:
+            prompt += """
+
+        Write each action on its own line as Action: tool_name("argument"), then
+        PAUSE. When you have everything you need, write a line that starts with
+        Answer: followed by your answer."""
 
         actions_str = [self._function_to_string(func) for func in self.tools.values()]
-        system = prompt.format("\n\n".join(actions_str))
+        system = prompt.strip().format("\n\n".join(actions_str))
         self.messages = [{"role": "system", "content": system}]
