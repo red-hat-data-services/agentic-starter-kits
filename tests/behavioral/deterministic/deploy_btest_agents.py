@@ -161,7 +161,7 @@ def select_agents(
                 f"Unknown agent(s): {', '.join(unknown)}\n"
                 "Available:\n  " + "\n  ".join(by_id)
             )
-        chosen = [by_id[a] for a in requested]
+        chosen = [by_id[a] for a in dict.fromkeys(requested)]
     else:
         chosen = list(targets)
 
@@ -190,12 +190,14 @@ def select_agents(
 
 
 class _DeployedRecord:
-    """Append-only record of agents whose `make deploy` returned.
+    """Record of agents whose `make deploy` returned.
 
-    Written *before* the readiness and tracing gates so an agent that came up
-    but failed a gate is still torn down. The teardown pass reads this file, so
-    a crash midway through deploy still tears down exactly what came up — and a
-    leftover afterwards is a real alarm rather than noise.
+    Entries are appended when `make deploy` returns and removed one at a time
+    as teardown finishes each agent. Written *before* the readiness and tracing
+    gates so an agent that came up but failed a gate is still torn down. The
+    teardown pass reads this file, so a crash midway through deploy still tears
+    down exactly what came up — and a leftover afterwards is a real alarm rather
+    than noise.
     """
 
     def __init__(self, path: Path):
@@ -221,6 +223,22 @@ class _DeployedRecord:
             if line
         ]
 
+    def discard(self, agent_id: str) -> None:
+        """Rewrite the record without `agent_id`, atomically.
+
+        An in-place rewrite truncates first, so dying mid-write would drop the
+        other entries; a sibling temp file and `os.replace` cannot.
+        """
+        with self._lock:
+            kept = [a for a in self.read() if a != agent_id]
+            tmp = self.path.with_name(self.path.name + ".tmp")
+            try:
+                tmp.write_text("".join(f"{a}\n" for a in kept), encoding="utf-8")
+                os.replace(tmp, self.path)
+            except BaseException:
+                tmp.unlink(missing_ok=True)
+                raise
+
 
 def _deploy_one(
     target: AgentTarget,
@@ -232,21 +250,38 @@ def _deploy_one(
 ) -> None:
     """Steps 1-6 for one agent, in the only order that works."""
     agent_name = load_agent_name(target.agent_dir)
-    write_env_file(
-        target.agent_dir,
-        build_env_map_for(target, namespace, agent_name, tracking_uri, token),
-    )
+    # Built first: a missing variable raises here, while the .env on disk is
+    # still the developer's own and must not be cleaned up.
+    env_map = build_env_map_for(target, namespace, agent_name, tracking_uri, token)
+    write_env_file(target.agent_dir, env_map)
 
-    # 1. build + deploy
-    routes = deploy_agent(
-        target.agent_dir,
-        namespace,
-        deployment_names=target.deployment_names,
-        deploy_timeout=target.deploy_timeout,
-    )
+    recorded = False
 
-    # 2. record before any gate below
-    record.add(target.agent_id)
+    def record_deployed() -> None:
+        nonlocal recorded
+        record.add(target.agent_id)
+        recorded = True
+
+    # 1. build + deploy; 2. record as soon as Helm has run, before the rollout
+    #    wait and route lookup, so a release that fails those is torn down.
+    try:
+        routes = deploy_agent(
+            target.agent_dir,
+            namespace,
+            deployment_names=target.deployment_names,
+            deploy_timeout=target.deploy_timeout,
+            on_deployed=record_deployed,
+        )
+    except Exception:
+        # A recorded agent's .env belongs to --undeploy, which removes it.
+        # Removing it here too would restore a stashed original, then let
+        # undeploy delete that original.
+        if not recorded:
+            try:
+                remove_env_file(target.agent_dir)
+            except Exception:
+                logger.debug("Could not clean up .env for %s", target.agent_id)
+        raise
 
     # 3. readiness
     probe = readiness_probe(target.agent_dir)
@@ -407,14 +442,6 @@ def run_deploy(targets: list[AgentTarget], workers: int) -> int:
             logger.info("Deployed %s", target.agent_id)
         except Exception as exc:
             stop.set()
-            # A recorded agent's .env belongs to --undeploy, which removes it.
-            # Removing it here too would restore a stashed original, then let
-            # undeploy delete that original.
-            if target.agent_id not in record.read():
-                try:
-                    remove_env_file(target.agent_dir)
-                except Exception:
-                    logger.debug("Could not clean up .env for %s", target.agent_id)
             with failures_lock:
                 failures.append((target.agent_id, exc))
             logger.error("FAILED %s: %s", target.agent_id, exc)
@@ -456,7 +483,7 @@ def run_undeploy(targets: list[AgentTarget]) -> int:
         # absence means the deploy pass never ran and nothing was deployed.
         logger.warning("No %s — nothing to tear down", record.path)
         return 0
-    deployed = record.read()
+    deployed = list(dict.fromkeys(record.read()))
 
     by_id = {t.agent_id: t for t in targets}
     for agent_id in deployed:
@@ -467,6 +494,11 @@ def run_undeploy(targets: list[AgentTarget]) -> int:
             continue
         logger.info("Undeploying %s", agent_id)
         undeploy_agent(agent_dir)
+        # Off the record before the .env goes: a rerun after an interruption
+        # must not restore this agent's original a second time and delete it.
+        # Dying between the two lines leaves our generated .env (and any
+        # stashed original) behind, off the record: a rerun does not clean it.
+        record.discard(agent_id)
         remove_env_file(agent_dir)
 
     record.path.unlink(missing_ok=True)
