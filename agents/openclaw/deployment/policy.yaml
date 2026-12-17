@@ -1,0 +1,31 @@
+# Default sandbox policy for the OpenClaw image, copied to /etc/openshell/policy.yaml.
+# OpenShell uses it when the gateway supplies no policy for the sandbox; a
+# gateway-wide or saved policy still overrides it. Network egress is not listed,
+# so it stays denied until you add a rule (see README.md, "Allow access to the model endpoint").
+version: 1
+
+filesystem_policy:
+  include_workdir: true
+  read_only:
+    - /usr
+    - /lib
+    - /proc
+    - /etc
+    - /app
+    - /var/log
+    - /dev/urandom
+  read_write:
+    - /sandbox
+    - /workspace
+    - /tmp
+    - /var/tmp
+    - /dev/null
+
+landlock:
+  compatibility: best_effort
+
+process:
+  # run_as_user and run_as_group apply only to the Docker and Podman drivers,
+  # and only from the create-time policy. OpenShell ignores them on Kubernetes.
+  run_as_user: sandbox
+  run_as_group: sandbox
