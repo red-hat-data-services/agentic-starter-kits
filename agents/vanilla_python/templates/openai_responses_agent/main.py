@@ -253,51 +253,59 @@ async def _handle_stream(user_message: str, model_id: str) -> StreamingResponse:
     async def event_generator() -> AsyncIterator[str]:
         try:
             queue: asyncio.Queue = asyncio.Queue()
+            loop = asyncio.get_running_loop()
+            tool_call_count = 0
+            tool_call_id = ""
 
             def on_event(event_type: str, data: dict) -> None:
-                queue.put_nowait((event_type, data))
+                # Clients merge tool-call deltas by index, so each call in the
+                # stream needs its own index and id.
+                # The agent runs each tool right after announcing it, so a
+                # tool_result belongs to the most recent tool_call.
+                nonlocal tool_call_count, tool_call_id
+                if event_type == "tool_call":
+                    tool_call_id = f"call_{uuid.uuid4().hex[:24]}"
+                    data = {**data, "index": tool_call_count, "id": tool_call_id}
+                    tool_call_count += 1
+                elif event_type == "tool_result":
+                    data = {**data, "tool_call_id": tool_call_id}
+                # on_event runs in the worker thread and asyncio.Queue is not
+                # thread-safe, so the put is handed to the event loop's thread.
+                loop.call_soon_threadsafe(queue.put_nowait, (event_type, data))
 
             def run_agent() -> str | None:
-                assert get_agent is not None
-                adapter = get_agent()
-                agent = AIAgent(
-                    model=adapter._model_id,
-                    base_url=adapter._base_url,
-                    api_key=adapter._api_key,
-                )
-                for name, func in adapter._tools:
-                    func = wrap_func_with_mlflow_trace(func, span_type="tool")
-                    agent.register_tool(name, func)
-                agent.query = wrap_func_with_mlflow_trace(
-                    agent.query, span_type="agent"
-                )
-                return agent.query(user_message, on_event=on_event)
-
-            task = asyncio.get_event_loop().run_in_executor(None, run_agent)
-
-            while not task.done():
                 try:
-                    event_type, event_data = await asyncio.wait_for(
-                        queue.get(), timeout=0.1
+                    assert get_agent is not None
+                    adapter = get_agent()
+                    agent = AIAgent(
+                        model=adapter._model_id,
+                        base_url=adapter._base_url,
+                        api_key=adapter._api_key,
                     )
-                    chunk_data = _map_event_to_chunk(
-                        event_type, event_data, completion_id, created, model_id
+                    for name, func in adapter._tools:
+                        func = wrap_func_with_mlflow_trace(func, span_type="tool")
+                        agent.register_tool(name, func)
+                    agent.query = wrap_func_with_mlflow_trace(
+                        agent.query, span_type="agent"
                     )
-                    if chunk_data:
-                        yield f"data: {json.dumps(chunk_data)}\n\n"
-                except asyncio.TimeoutError:
-                    continue
+                    return agent.query(user_message, on_event=on_event)
+                finally:
+                    # The end marker travels the same way as the events, so it
+                    # arrives after all of them. The executor future can be done
+                    # before those puts run, so it cannot mark the end.
+                    loop.call_soon_threadsafe(queue.put_nowait, None)
 
-            # Drain remaining events
-            while not queue.empty():
-                event_type, event_data = queue.get_nowait()
+            task = loop.run_in_executor(None, run_agent)
+
+            while (item := await queue.get()) is not None:
+                event_type, event_data = item
                 chunk_data = _map_event_to_chunk(
                     event_type, event_data, completion_id, created, model_id
                 )
                 if chunk_data:
                     yield f"data: {json.dumps(chunk_data)}\n\n"
 
-            answer = task.result()
+            answer = await task
             if answer:
                 data = {
                     "id": completion_id,
@@ -365,7 +373,7 @@ def _map_event_to_chunk(
                         "role": "assistant",
                         "tool_calls": [
                             {
-                                "index": 0,
+                                "index": event_data.get("index", 0),
                                 "id": event_data.get("id", ""),
                                 "type": "function",
                                 "function": {
@@ -392,6 +400,7 @@ def _map_event_to_chunk(
                         "role": "tool",
                         "content": str(event_data.get("output", "")),
                         "name": event_data.get("name", ""),
+                        "tool_call_id": event_data.get("tool_call_id", ""),
                     },
                     "finish_reason": None,
                 }
