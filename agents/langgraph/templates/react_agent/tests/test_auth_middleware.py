@@ -3,15 +3,12 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
+from agent_auth.middleware import SATokenAuthMiddleware
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 from starlette.testclient import TestClient
-
-SATokenAuthMiddleware = pytest.importorskip(
-    "agent_auth.middleware"
-).SATokenAuthMiddleware
 
 
 async def _health(_: Request) -> JSONResponse:
