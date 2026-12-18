@@ -22,8 +22,10 @@
 name: "Quality Gates Pipeline"
 
 on:
-  schedule:
-    - cron: "0 3 * * *" # 11 PM EDT / 10 PM EST
+  # Holiday break 2026: scheduled runs against the live cluster are disabled.
+  # Reinstate after the break by uncommenting the schedule block below (bd: agentic-starter-kits-cag).
+  # schedule:
+  #   - cron: "0 3 * * *" # 11 PM EDT / 10 PM EST
   workflow_dispatch:
 
 permissions:
