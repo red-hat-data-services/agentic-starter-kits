@@ -1,26 +1,25 @@
 # OpenCode agent for OpenShell sandbox
 #
-# Flavor image built on the shared agentic-ci openshell base.
-# Adds Node.js and OpenCode (MIT).
+# Uses the Red Hat AI agentic OpenCode harness image as is. It ships OpenCode
+# (MIT), Node.js, git and the OpenShell sandbox contract: the `sandbox` user, a
+# /sandbox home that OpenShell can seed. This file adds policy.yaml as
+# /etc/openshell/policy.yaml, the same limits the shared base image set:
+# /usr, /lib, /proc, /etc, /app, /var/log and /dev/urandom read-only; /sandbox,
+# /workspace, /tmp, /var/tmp and /dev/null read-write; Landlock best_effort;
+# run as sandbox:sandbox; no network egress until the gateway grants it.
+# A gateway-wide or saved policy overrides it. Never root: the Kubernetes
+# driver runs as sandbox, and Docker and Podman use USER sandbox below.
+# Network policies must name the resolved binary, /usr/local/bin/opencode.
+# Add your own layers between the FROM and USER lines; keep USER sandbox last
+# so Docker and Podman never run the sandbox as root.
 #
 # Build:
 #   podman build --platform linux/amd64 -t opencode-sandbox:latest -f Containerfile.openshell .
+#
+# To update: skopeo inspect --override-os linux --format '{{.Digest}}' docker://quay.io/aipcc/base-images/agentic/opencode:<tag>
+# quay.io/aipcc/base-images/agentic/opencode:2.4.3-1797260052
+FROM quay.io/aipcc/base-images/agentic/opencode@sha256:7c7bdbeaaec588a0680cb3f4633a9c1b5a0fddfaee874c57afe7219944a3d70b
 
-FROM quay.io/aipcc/agentic-ci/openshell:0.3.27
+COPY policy.yaml /etc/openshell/policy.yaml
 
-USER 0
-
-# Node.js runtime
-RUN dnf install -y --nodocs nodejs npm && \
-    dnf clean all
-
-# Install OpenCode (MIT)
-ARG OPENCODE_VERSION=1.17.1
-RUN npm install -g opencode-ai@${OPENCODE_VERSION}
-
-# Verify
-RUN opencode --version
-
-USER 1001
-WORKDIR /workspace
-ENV AGENT_NAME=opencode
+USER sandbox
