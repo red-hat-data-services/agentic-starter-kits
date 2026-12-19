@@ -726,9 +726,6 @@ To let Codex reach a model endpoint, allow the Codex binary in the sandbox polic
 ```bash
 export OPENSHELL_NAME=openshell
 
-# On shared clusters, use a unique name to avoid ClusterRole conflicts:
-# export OPENSHELL_NAME=openshell-<your-namespace>
-
 helm install openshell oci://quay.io/ai-openshell/charts/openshell \
   --version 0.1.11 \
   --namespace <your-namespace> \
