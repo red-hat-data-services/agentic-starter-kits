@@ -32,6 +32,29 @@ def _factual_queries() -> list[dict[str, Any]]:
     return [q for q in load_golden() if q.get("expected_tools")]
 
 
+def _assert_called_once_per_park(result: Any, per_park_tools: list[str]) -> None:
+    """Each per-park tool must be called once per recommended park, at most 3.
+
+    The agent checks alerts for each park it recommends, so the forecast
+    count must match: one forecast for a city instead of each park reports
+    weather for the wrong place.
+    """
+    if not per_park_tools:
+        return
+    names = [
+        (tc.get("name") or "").lower().replace(" ", "_").replace("-", "_")
+        for tc in result.tool_calls
+    ]
+    counts = {tool: names.count(tool) for tool in per_park_tools}
+    assert len(set(counts.values())) == 1, (
+        f"Expected one call per recommended park for each of {per_park_tools}, "
+        f"got {counts}"
+    )
+    assert 1 <= next(iter(counts.values())) <= 3, (
+        f"Expected 1 to 3 recommended parks, got {counts}"
+    )
+
+
 @pytest.mark.parametrize(
     "golden",
     _factual_queries(),
@@ -68,6 +91,7 @@ async def test_tool_selection_accuracy(
             f"Tool selection failed: expected {golden['expected_tools']}, "
             f"got {score.details}"
         )
+        _assert_called_once_per_park(result, golden.get("per_park_tools", []))
     else:
         warnings.warn(
             "tool_calls not exposed in response — tool selection scored "

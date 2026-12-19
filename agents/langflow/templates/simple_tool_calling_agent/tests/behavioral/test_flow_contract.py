@@ -595,6 +595,49 @@ def test_golden_park_activity_query_expects_alerts() -> None:
     }
 
 
+def test_prompt_forecasts_each_recommended_park_at_its_coordinates() -> None:
+    """A park can be far from the city the user named, and higher up.
+
+    Weather for Denver says little about Rocky Mountain National Park, so
+    the agent must call the forecast once per recommended park, at most 3
+    like the alerts check, with that park's coordinates from NPS Search
+    Parks. This guards the instruction text only.
+    """
+    prompts = [
+        node["data"]["node"]["template"]["system_prompt"]["value"]
+        for node in _nodes()
+        if "system_prompt" in node["data"].get("node", {}).get("template", {})
+    ]
+    assert len(prompts) == 1, f"expected one agent prompt, found {len(prompts)}"
+    assert "for each park you recommend, at most 3" in prompts[0]
+    assert "call Open-Meteo Forecast once for each park you recommend" in prompts[0]
+    assert "the latitude and longitude NPS Search Parks returned for it" in prompts[0]
+    assert "Do not use the coordinates of a city the user named" in prompts[0]
+    assert "as well as Open-Meteo Forecast" not in prompts[0]
+
+
+def test_golden_park_activity_query_expects_a_forecast_per_park() -> None:
+    """The Denver hiking query must expect as many forecasts as alert checks."""
+    denver = [q for q in load_golden() if "hiking near Denver" in q["query"]]
+    assert len(denver) == 1
+    per_park = denver[0].get("per_park_tools", [])
+    assert set(per_park) == {"get_alerts", "get_forecast"}
+    assert set(per_park) <= set(denver[0]["expected_tools"])
+
+
+def test_search_parks_returns_park_coordinates(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The per-park forecast needs each park's coordinates from search_parks."""
+    park = {**ZION, "latitude": "37.29839254", "longitude": "-113.0265138"}
+    fake = FakeRequests(payloads={"/parks": {"data": [park], "total": 1}})
+    result = _run_tool(
+        monkeypatch, "search_parks", fake, state_code="UT", api_key=FAKE_KEY
+    )
+    assert result["parks"][0]["latitude"] == "37.29839254"
+    assert result["parks"][0]["longitude"] == "-113.0265138"
+
+
 @pytest.mark.parametrize(
     "parks_payload",
     [{"errors": [{"message": "bad request"}]}, {"data": None}, {"data": "none"}],

@@ -15,6 +15,8 @@
 # Each entry:
 #   query            - the user input
 #   expected_tools   - tools that should be called ([] = no tools)
+#   per_park_tools   - (optional) tools called once per recommended park, so
+#                      each is called the same number of times, 1 to 3
 #   expected_elements - keywords/phrases expected in the response
 #   difficulty       - easy | medium | hard | adversarial
 #   category         - factual | multi_part | ambiguous | greeting | knowledge | adversarial | no_tool
@@ -36,6 +38,7 @@ queries:
   # --- Medium: multi-tool ---
   - query: "I want to go hiking near Denver this weekend. What national parks are nearby and what is the weather going to be like?"
     expected_tools: ["search_parks", "get_forecast", "get_alerts"]
+    per_park_tools: ["get_alerts", "get_forecast"]
     expected_elements: ["national"]
     difficulty: medium
     category: multi_part
